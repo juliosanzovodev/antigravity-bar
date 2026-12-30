@@ -1,0 +1,15 @@
+{
+  "cli_path": "~/.gemini/bin/agy",
+  "bottom_margin": 18,
+  "timeout_seconds": 300,
+  "projects": [
+    {
+      "name": "Meu App",
+      "path": "~/projetos/meu-app"
+    },
+    {
+      "name": "API Backend",
+      "path": "~/projetos/api-backend"
+    }
+  ]
+}
