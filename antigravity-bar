@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import base64
+import ctypes
 import fcntl
 import io
 import json
@@ -185,8 +186,9 @@ def safe_int(val, default):
 
 
 LOGO_URI = load_logo_data_uri()
-WIN_W = 940
-BOTTOM_MARGIN = safe_int(CFG.get('bottom_margin', 18), 18)
+WIN_W = 1040
+WIN_H = 580
+BOTTOM_MARGIN = safe_int(CFG.get('bottom_margin', 10), 10)
 CLI_TIMEOUT = max(10, safe_int(CFG.get('timeout_seconds', 300), 300))
 
 HTML = r'''<!DOCTYPE html>
@@ -210,6 +212,7 @@ HTML = r'''<!DOCTYPE html>
 
   html, body {
     width: 100%;
+    height: 100%;
     background: transparent !important;
     overflow: hidden;
     font-family: "Adwaita Sans", "Inter", "Ubuntu Sans", "Cantarell", "Noto Sans", system-ui, sans-serif;
@@ -218,8 +221,12 @@ HTML = r'''<!DOCTYPE html>
   }
 
   #stage {
-    padding: 30px 32px 34px 32px;
     width: 100%;
+    height: 100vh;
+    padding: 46px 56px 42px 56px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
   }
 
   /* Fallback limpo para ambientes Linux sem compositor (XFCE/i3/Openbox) */
@@ -227,6 +234,7 @@ HTML = r'''<!DOCTYPE html>
     background: #090b14 !important;
   }
   body.no-compositor #stage {
+    height: auto;
     padding: 6px;
   }
   body.no-compositor .shell-wrap::before {
@@ -245,7 +253,7 @@ HTML = r'''<!DOCTYPE html>
     border-radius: 32px;
   }
 
-  /* Aura neon realista projetada para fora (sem exagerar no borrão) */
+  /* Aura neon realista projetada para fora (dissipa antes das margens da janela) */
   .shell-wrap::before {
     content: "";
     position: absolute;
@@ -254,19 +262,19 @@ HTML = r'''<!DOCTYPE html>
     background: conic-gradient(
       from var(--glow-angle),
       rgba(99, 102, 241, 0.04) 0deg,
-      rgba(79, 110, 247, 0.42) 26deg,
-      rgba(165, 216, 255, 0.72) 40deg,
-      rgba(124, 58, 237, 0.58) 58deg,
+      rgba(79, 110, 247, 0.40) 26deg,
+      rgba(165, 216, 255, 0.68) 40deg,
+      rgba(124, 58, 237, 0.54) 58deg,
       rgba(99, 102, 241, 0.03) 96deg,
       rgba(79, 70, 229, 0.03) 185deg,
-      rgba(124, 58, 237, 0.48) 216deg,
-      rgba(147, 197, 253, 0.68) 232deg,
-      rgba(79, 110, 247, 0.35) 252deg,
+      rgba(124, 58, 237, 0.44) 216deg,
+      rgba(147, 197, 253, 0.64) 232deg,
+      rgba(79, 110, 247, 0.34) 252deg,
       rgba(99, 102, 241, 0.03) 292deg,
       rgba(99, 102, 241, 0.04) 360deg
     );
     filter: blur(18px);
-    opacity: 0.78;
+    opacity: 0.72;
     animation: spinGlow 11s linear infinite;
     pointer-events: none;
     z-index: 0;
@@ -336,14 +344,14 @@ HTML = r'''<!DOCTYPE html>
       radial-gradient(220px 85px at 10% 100%, rgba(79, 110, 247, 0.22), transparent 70%),
       radial-gradient(220px 85px at 92% 100%, rgba(124, 58, 237, 0.20), transparent 70%),
       linear-gradient(180deg, rgba(22, 25, 42, 0.975) 0%, rgba(12, 14, 25, 0.985) 42%, rgba(8, 9, 17, 0.99) 100%);
-    /* Relevo 3D: bevel superior brilhante + profundidade inferior + sombra de contato */
+    /* Relevo 3D: bevel superior brilhante + profundidade inferior + sombra suave sem corte */
     box-shadow:
       inset 0 1.5px 1px rgba(255, 255, 255, 0.24),
       inset 0 14px 24px rgba(255, 255, 255, 0.03),
       inset 0 -10px 22px rgba(0, 0, 0, 0.72),
       inset 0 -1px 0 rgba(165, 180, 252, 0.22),
-      0 22px 44px rgba(0, 0, 0, 0.82),
-      0 6px 14px rgba(0, 0, 0, 0.68);
+      0 14px 30px rgba(0, 0, 0, 0.72),
+      0 4px 12px rgba(0, 0, 0, 0.64);
     padding: 16px 18px 14px 18px;
     display: flex;
     flex-direction: column;
@@ -696,9 +704,32 @@ HTML = r'''<!DOCTYPE html>
     flex-shrink: 0;
   }
 
-  /* Painel de seleção Dark Glass 3D (substitui <select> nativo com 0 bugs em GTK/Wayland) */
+  /* Painel de seleção Dark Glass 3D animado suavemente (60fps, sem piscar) */
+  .picker-drawer {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transform: translateY(6px);
+    transition:
+      grid-template-rows 210ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 170ms ease,
+      transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
+      margin-bottom 210ms cubic-bezier(0.22, 1, 0.36, 1);
+    margin-bottom: -12px;
+    pointer-events: none;
+  }
+  .picker-drawer.visible {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transform: translateY(0);
+    margin-bottom: 0;
+    pointer-events: auto;
+  }
+  .picker-inner {
+    overflow: hidden;
+  }
   .picker-panel {
-    display: none;
+    display: flex;
     flex-direction: column;
     gap: 4px;
     max-height: 210px;
@@ -709,13 +740,15 @@ HTML = r'''<!DOCTYPE html>
     border: 1px solid rgba(165, 180, 252, 0.36);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.16),
-      0 10px 26px rgba(0, 0, 0, 0.65);
+      0 8px 20px rgba(0, 0, 0, 0.55);
   }
-  .picker-panel.visible { display: flex; }
   .picker-panel::-webkit-scrollbar { width: 6px; }
   .picker-panel::-webkit-scrollbar-thumb {
     background: rgba(148, 163, 184, 0.30);
     border-radius: 99px;
+  }
+  .pill-btn:active:not(:disabled) {
+    transform: scale(0.97);
   }
   .picker-title {
     font-size: 10.5px;
@@ -801,7 +834,11 @@ HTML = r'''<!DOCTYPE html>
       <div class="shell" id="shell">
         <div class="chat-box" id="chat"></div>
 
-        <div class="picker-panel" id="pickerPanel"></div>
+        <div class="picker-drawer" id="pickerDrawer">
+          <div class="picker-inner">
+            <div class="picker-panel" id="pickerPanel"></div>
+          </div>
+        </div>
 
         <div class="attach-bar" id="attachBar">
           <img class="attach-thumb" id="attachThumb" alt="Captura" />
@@ -876,7 +913,9 @@ HTML = r'''<!DOCTYPE html>
   const modelLbl = document.getElementById('modelLbl');
   const effortBtn = document.getElementById('effortBtn');
   const effortLbl = document.getElementById('effortLbl');
+  const pickerDrawer = document.getElementById('pickerDrawer');
   const pickerPanel = document.getElementById('pickerPanel');
+  const shellEl = document.getElementById('shell');
   const branchEl = document.getElementById('branch');
   const noteEl = document.getElementById('note');
   const closeBtn = document.getElementById('closeBtn');
@@ -902,12 +941,19 @@ HTML = r'''<!DOCTYPE html>
     openPicker: null,
   };
 
+  let closeTimer = 0;
   function closePicker() {
     uiState.openPicker = null;
-    pickerPanel.classList.remove('visible');
-    pickerPanel.innerHTML = '';
+    pickerDrawer.classList.remove('visible');
     [projectBtn, chatBtn, modelBtn, effortBtn].forEach(b => b.classList.remove('open'));
-    requestAnimationFrame(reportSize);
+    if (closeTimer) clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => {
+      if (!uiState.openPicker) {
+        pickerPanel.innerHTML = '';
+        reportLayout();
+      }
+    }, 230);
+    requestAnimationFrame(reportLayout);
   }
 
   function openPicker(kind, title, items, currentId, onPick) {
@@ -915,11 +961,13 @@ HTML = r'''<!DOCTYPE html>
       closePicker();
       return;
     }
-    closePicker();
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = 0; }
     uiState.openPicker = kind;
+    [projectBtn, chatBtn, modelBtn, effortBtn].forEach(b => b.classList.remove('open'));
     const btnMap = { project: projectBtn, chat: chatBtn, model: modelBtn, effort: effortBtn };
     if (btnMap[kind]) btnMap[kind].classList.add('open');
 
+    pickerPanel.innerHTML = '';
     const head = document.createElement('div');
     head.className = 'picker-title';
     head.textContent = title;
@@ -943,8 +991,8 @@ HTML = r'''<!DOCTYPE html>
       });
       pickerPanel.appendChild(btn);
     }
-    pickerPanel.classList.add('visible');
-    requestAnimationFrame(reportSize);
+    pickerDrawer.classList.add('visible');
+    requestAnimationFrame(reportLayout);
   }
 
   function syncLabels() {
@@ -962,16 +1010,29 @@ HTML = r'''<!DOCTYPE html>
     effortLbl.textContent = e.label;
   }
 
-  let lastReportedHeight = 0;
-  function reportSize() {
-    const h = Math.ceil(stage.getBoundingClientRect().height);
-    if (h > 0 && h !== lastReportedHeight) {
-      lastReportedHeight = h;
-      sendMsg({ action: 'resize', height: h });
-    }
+  let lastHitKey = '';
+  let layoutRaf = 0;
+  function reportLayout() {
+    if (layoutRaf) return;
+    layoutRaf = requestAnimationFrame(() => {
+      layoutRaf = 0;
+      const r = shellEl.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      const pad = 8;
+      const x = Math.max(0, Math.floor(r.left - pad));
+      const y = Math.max(0, Math.floor(r.top - pad));
+      const w = Math.ceil(r.width + pad * 2);
+      const h = Math.ceil(r.height + pad * 2);
+      const key = `${x},${y},${w},${h}`;
+      if (key !== lastHitKey) {
+        lastHitKey = key;
+        sendMsg({ action: 'hitrect', x, y, w, h, contentH: Math.ceil(r.height + 104) });
+      }
+    });
   }
 
-  new ResizeObserver(reportSize).observe(stage);
+  new ResizeObserver(reportLayout).observe(shellEl);
+  pickerDrawer.addEventListener('transitionend', reportLayout);
 
   function initUI(cfg) {
     if (cfg.composited === false) {
@@ -989,7 +1050,7 @@ HTML = r'''<!DOCTYPE html>
     branchEl.textContent = 'git · ' + cfg.branch;
     branchEl.title = cfg.tooltip || cfg.branch;
     promptEl.focus();
-    requestAnimationFrame(reportSize);
+    requestAnimationFrame(reportLayout);
   }
 
   function setModels(items, selectedId) {
@@ -1037,7 +1098,7 @@ HTML = r'''<!DOCTYPE html>
       attachBar.classList.add('visible');
       promptEl.focus();
     }
-    requestAnimationFrame(reportSize);
+    requestAnimationFrame(reportLayout);
   }
 
   function appendMessage(sender, text, isError) {
@@ -1053,7 +1114,7 @@ HTML = r'''<!DOCTYPE html>
     chat.appendChild(div);
     chat.classList.add('visible');
     chat.scrollTop = chat.scrollHeight;
-    requestAnimationFrame(reportSize);
+    requestAnimationFrame(reportLayout);
   }
 
   function submitPrompt() {
@@ -1109,7 +1170,7 @@ HTML = r'''<!DOCTYPE html>
   });
 
   document.addEventListener('mousedown', (e) => {
-    if (uiState.openPicker && !e.target.closest('#pickerPanel, .pill-btn')) {
+    if (uiState.openPicker && !e.target.closest('#pickerDrawer, .pill-btn')) {
       closePicker();
     }
   });
@@ -1166,8 +1227,38 @@ capture_seq = 0
 attached_image = None
 img_seq = 0
 user_dragged = False
-current_win_h = 178
+current_win_h = WIN_H
 overlay_windows = []
+
+
+class _XRectangle(ctypes.Structure):
+    _fields_ = [
+        ('x', ctypes.c_short),
+        ('y', ctypes.c_short),
+        ('width', ctypes.c_ushort),
+        ('height', ctypes.c_ushort),
+    ]
+
+
+_x11 = None
+_xext = None
+_xdpy = None
+try:
+    gi.require_version('GdkX11', '3.0')
+    from gi.repository import GdkX11  # noqa: F401
+    _x11 = ctypes.CDLL('libX11.so.6')
+    _xext = ctypes.CDLL('libXext.so.6')
+    _x11.XOpenDisplay.restype = ctypes.c_void_p
+    _x11.XFlush.argtypes = [ctypes.c_void_p]
+    _xext.XShapeCombineRectangles.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int,
+        ctypes.POINTER(_XRectangle), ctypes.c_int,
+        ctypes.c_int, ctypes.c_int,
+    ]
+    _xdpy = _x11.XOpenDisplay(None)
+except Exception:
+    _xdpy = None
 
 OVERLAY_HTML = r'''<!DOCTYPE html>
 <html lang="pt-BR">
@@ -1548,6 +1639,7 @@ w.set_skip_taskbar_hint(False)
 screen = Gdk.Screen.get_default()
 visual = screen.get_rgba_visual()
 IS_COMPOSITED = bool(visual and screen.is_composited())
+USE_FIXED_STAGE = bool(IS_COMPOSITED and _xdpy)
 if IS_COMPOSITED:
     w.set_visual(visual)
     w.set_app_paintable(True)
@@ -1615,22 +1707,63 @@ def get_target_workarea():
     return monitor.get_workarea()
 
 
-def position_window(height):
+def apply_input_rect(x, y, width, height):
+    if not USE_FIXED_STAGE:
+        return
+    gw = w.get_window()
+    if not gw or not hasattr(gw, 'get_xid'):
+        return
+    try:
+        scale = w.get_scale_factor() or 1
+        rect = _XRectangle(
+            int(x * scale),
+            int(y * scale),
+            max(1, int(width * scale)),
+            max(1, int(height * scale)),
+        )
+        # ShapeInput=2, ShapeSet=0, Unsorted=0
+        _xext.XShapeCombineRectangles(_xdpy, gw.get_xid(), 2, 0, 0, ctypes.byref(rect), 1, 0, 0)
+        _x11.XFlush(_xdpy)
+    except Exception:
+        pass
+
+
+def position_window(height=None):
     global current_win_h
-    new_h = max(130, min(int(height), 620))
+    wa = get_target_workarea()
+    if USE_FIXED_STAGE:
+        target_h = min(WIN_H, wa.height)
+        if current_win_h != target_h or not w.get_realized():
+            current_win_h = target_h
+            w.set_size_request(WIN_W, target_h)
+            w.resize(WIN_W, target_h)
+        if not user_dragged:
+            x = wa.x + max(0, (wa.width - WIN_W) // 2)
+            y = wa.y + max(0, wa.height - target_h)
+            w.move(x, y)
+        return
+
+    new_h = max(140, min(int(height or current_win_h), 620))
     old_h = current_win_h
     current_win_h = new_h
     w.set_size_request(WIN_W, new_h)
-    w.resize(WIN_W, new_h)
-    wa = get_target_workarea()
+    gw = w.get_window()
     if not user_dragged:
         x = wa.x + max(0, (wa.width - WIN_W) // 2)
         y = wa.y + max(0, wa.height - new_h - BOTTOM_MARGIN)
-        w.move(x, y)
+        if gw and hasattr(gw, 'move_resize'):
+            gw.move_resize(x, y, WIN_W, new_h)
+        else:
+            w.resize(WIN_W, new_h)
+            w.move(x, y)
     elif new_h != old_h:
         cur_x, cur_y = w.get_position()
         new_y = max(wa.y + 8, cur_y - (new_h - old_h))
-        w.move(cur_x, new_y)
+        if gw and hasattr(gw, 'move_resize'):
+            gw.move_resize(cur_x, new_y, WIN_W, new_h)
+        else:
+            w.resize(WIN_W, new_h)
+            w.move(cur_x, new_y)
 
 
 def call_js(fn_name, *args):
@@ -2268,8 +2401,16 @@ def on_js_message(_ucm, js_result):
         )
         fetch_models_async()
         fetch_conversations_async()
-    elif action == 'resize':
-        position_window(msg.get('height', current_win_h))
+    elif action == 'hitrect':
+        if USE_FIXED_STAGE:
+            apply_input_rect(
+                msg.get('x', 0),
+                msg.get('y', 0),
+                msg.get('w', WIN_W),
+                msg.get('h', WIN_H),
+            )
+        else:
+            position_window(msg.get('contentH', current_win_h))
     elif action == 'project' and not busy and not cid:
         pid = msg.get('id')
         if pid in PROJECT_MAP:
