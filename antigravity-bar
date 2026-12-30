@@ -4,6 +4,7 @@ import fcntl
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -15,9 +16,11 @@ from pathlib import Path
 
 from PIL import Image
 
-# X11 (XWayland) garante posicionamento exato na base da tela e keep_above no GNOME
+# Evita tela preta/artefatos do WebKit2GTK em drivers NVIDIA/Mesa no Linux
+os.environ.setdefault('WEBKIT_DISABLE_DMABUF_RENDERER', '1')
+# X11 (XWayland) garante posicionamento exato na base da tela e keep_above em GNOME/KDE/XFCE
 if os.environ.get('DISPLAY'):
-    os.environ['GDK_BACKEND'] = 'x11'
+    os.environ.setdefault('GDK_BACKEND', 'x11')
 
 import gi
 
@@ -28,6 +31,10 @@ try:
 except ValueError:
     gi.require_version('WebKit2', '4.0')
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, WebKit2
+try:
+    from gi.repository import GLibUnix
+except Exception:
+    GLibUnix = None
 
 os.umask(0o077)
 
@@ -52,6 +59,35 @@ home = Path.home()
 config_dir = home / '.config/antigravity-bar'
 config_file = config_dir / 'config.json'
 pref = config_dir / 'last-project'
+state_file = config_dir / 'state.json'
+
+
+def load_state():
+    data = {'project': '', 'model': '', 'effort': ''}
+    if state_file.exists():
+        try:
+            raw = json.loads(state_file.read_text())
+            if isinstance(raw, dict):
+                data.update({k: str(raw.get(k) or '') for k in data})
+        except Exception:
+            pass
+    elif pref.exists():
+        try:
+            data['project'] = pref.read_text().strip()
+        except OSError:
+            pass
+    return data
+
+
+def save_state(project_id, model_val, effort_val):
+    try:
+        config_dir.mkdir(parents=True, exist_ok=True)
+        state_file.write_text(
+            json.dumps({'project': project_id, 'model': model_val, 'effort': effort_val}, indent=2) + '\n'
+        )
+        os.chmod(state_file, 0o600)
+    except OSError:
+        pass
 
 
 def load_config():
@@ -89,8 +125,12 @@ CFG = load_config()
 PROJECTS = CFG['projects']
 PROJECT_MAP = {p['id']: p for p in PROJECTS}
 
-last_saved = pref.read_text().strip() if pref.exists() else ''
-selected_proj = PROJECT_MAP.get(last_saved) or PROJECTS[0]
+SAVED_STATE = load_state()
+selected_proj = PROJECT_MAP.get(SAVED_STATE['project']) or PROJECTS[0]
+selected_model = SAVED_STATE['model']
+selected_effort = SAVED_STATE['effort']
+models_catalog = []  # [{'id': ..., 'label': ..., 'variants': {'low': id, ...}}]
+conversations_catalog = []  # [{'id': ..., 'label': ..., 'active': bool}]
 
 
 def resolve_cli_path():
@@ -145,7 +185,7 @@ def safe_int(val, default):
 
 
 LOGO_URI = load_logo_data_uri()
-WIN_W = 860
+WIN_W = 940
 BOTTOM_MARGIN = safe_int(CFG.get('bottom_margin', 18), 18)
 CLI_TIMEOUT = max(10, safe_int(CFG.get('timeout_seconds', 300), 300))
 
@@ -172,7 +212,7 @@ HTML = r'''<!DOCTYPE html>
     width: 100%;
     background: transparent !important;
     overflow: hidden;
-    font-family: "Adwaita Sans", "Ubuntu Sans", "Noto Sans", sans-serif;
+    font-family: "Adwaita Sans", "Inter", "Ubuntu Sans", "Cantarell", "Noto Sans", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     color: #eef3ff;
   }
@@ -180,6 +220,23 @@ HTML = r'''<!DOCTYPE html>
   #stage {
     padding: 30px 32px 34px 32px;
     width: 100%;
+  }
+
+  /* Fallback limpo para ambientes Linux sem compositor (XFCE/i3/Openbox) */
+  body.no-compositor {
+    background: #090b14 !important;
+  }
+  body.no-compositor #stage {
+    padding: 6px;
+  }
+  body.no-compositor .shell-wrap::before {
+    display: none;
+  }
+  body.no-compositor .shell-wrap,
+  body.no-compositor .shell-wrap::after,
+  body.no-compositor .shell {
+    border-radius: 16px;
+    box-shadow: none;
   }
 
   /* Cápsula 3D Dark Obsidian + Iluminação Especular Realista */
@@ -578,63 +635,73 @@ HTML = r'''<!DOCTYPE html>
   .meta-row {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
     padding: 0 2px;
     cursor: grab;
   }
   .meta-row:active { cursor: grabbing; }
 
-  .project-wrap {
+  .pill-select-wrap {
     position: relative;
     display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
   }
 
-  #project {
+  .pill-select {
     appearance: none;
     -webkit-appearance: none;
     background: linear-gradient(180deg, rgba(30, 35, 56, 0.96) 0%, rgba(14, 17, 30, 0.98) 100%);
     color: #eef4ff;
     border: 1px solid rgba(165, 180, 252, 0.30);
     border-radius: 999px;
-    padding: 5px 28px 5px 14px;
+    padding: 4px 24px 4px 11px;
     font-family: inherit;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
     letter-spacing: 0.01em;
     cursor: pointer;
     outline: none;
+    max-width: 175px;
+    text-overflow: ellipsis;
     box-shadow:
       inset 0 1px 0.5px rgba(255, 255, 255, 0.22),
       inset 0 -2px 5px rgba(0, 0, 0, 0.58),
       0 3px 8px rgba(0, 0, 0, 0.48);
     transition: border-color 0.18s ease, box-shadow 0.18s ease;
   }
-  #project:hover:not(:disabled) {
+  .pill-select:hover:not(:disabled) {
     border-color: rgba(191, 219, 254, 0.62);
     box-shadow:
       inset 0 1px 0.5px rgba(255, 255, 255, 0.28),
       0 0 12px rgba(99, 102, 241, 0.28);
   }
-  #project:disabled { opacity: 0.55; cursor: default; }
-  #project option {
+  .pill-select:disabled { opacity: 0.55; cursor: default; }
+  .pill-select option {
     background: #101322;
     color: #f1f5f9;
+  }
+  .pill-select.connected {
+    border-color: rgba(103, 232, 249, 0.58);
+    color: #cffafe;
+    box-shadow:
+      inset 0 1px 0.5px rgba(255, 255, 255, 0.22),
+      0 0 12px rgba(34, 211, 238, 0.24);
   }
 
   .select-caret {
     position: absolute;
-    right: 10px;
+    right: 9px;
     pointer-events: none;
     color: #94a3b8;
-    font-size: 10px;
+    font-size: 9.5px;
   }
 
   .branch {
     font-family: "Ubuntu Sans Mono", "DejaVu Sans Mono", monospace;
-    font-size: 12px;
+    font-size: 11.5px;
     color: rgba(186, 200, 224, 0.72);
-    max-width: 260px;
+    max-width: 120px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -643,9 +710,9 @@ HTML = r'''<!DOCTYPE html>
   .spacer { flex: 1; }
 
   .note {
-    font-size: 11.5px;
+    font-size: 11px;
     color: rgba(168, 183, 210, 0.65);
-    max-width: 300px;
+    max-width: 210px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -708,13 +775,36 @@ HTML = r'''<!DOCTYPE html>
         </div>
 
         <div class="meta-row" id="dragMeta">
-          <div class="project-wrap">
-            <select id="project"></select>
+          <div class="pill-select-wrap" title="Projeto de destino">
+            <select id="project" class="pill-select"></select>
             <span class="select-caret">⌄</span>
           </div>
           <span class="branch" id="branch">git · ...</span>
+          <div class="pill-select-wrap" title="Conectar a um chat existente para usar seu contexto">
+            <select id="chatSelect" class="pill-select">
+              <option value="">+ Novo chat</option>
+            </select>
+            <span class="select-caret">⌄</span>
+          </div>
+          <div class="pill-select-wrap" title="Modelo do Antigravity">
+            <select id="modelSelect" class="pill-select">
+              <option value="">Modelo: Auto</option>
+            </select>
+            <span class="select-caret">⌄</span>
+          </div>
+          <div class="pill-select-wrap" title="Nível de raciocínio (effort)">
+            <select id="effortSelect" class="pill-select">
+              <option value="">Effort: Auto</option>
+              <option value="low">Effort: Low</option>
+              <option value="medium">Effort: Medium</option>
+              <option value="high">Effort: High</option>
+              <option value="xhigh">Effort: XHigh</option>
+              <option value="max">Effort: Max</option>
+            </select>
+            <span class="select-caret">⌄</span>
+          </div>
           <span class="spacer"></span>
-          <span class="note" id="note">Ctrl+V cola imagem  ·  Esc fecha</span>
+          <span class="note" id="note">Ctrl+V imagem · Esc fecha</span>
           <button class="close-btn" id="closeBtn" title="Fechar (Esc)">✕</button>
         </div>
       </div>
@@ -736,6 +826,9 @@ HTML = r'''<!DOCTYPE html>
   const camBtn = document.getElementById('camBtn');
   const sendBtn = document.getElementById('sendBtn');
   const projectEl = document.getElementById('project');
+  const chatSelectEl = document.getElementById('chatSelect');
+  const modelSelectEl = document.getElementById('modelSelect');
+  const effortSelectEl = document.getElementById('effortSelect');
   const branchEl = document.getElementById('branch');
   const noteEl = document.getElementById('note');
   const closeBtn = document.getElementById('closeBtn');
@@ -753,6 +846,9 @@ HTML = r'''<!DOCTYPE html>
   new ResizeObserver(reportSize).observe(stage);
 
   function initUI(cfg) {
+    if (cfg.composited === false) {
+      document.body.classList.add('no-compositor');
+    }
     if (cfg.logo) {
       brandLogo.src = cfg.logo;
     } else {
@@ -766,10 +862,51 @@ HTML = r'''<!DOCTYPE html>
       projectEl.appendChild(opt);
     }
     projectEl.value = cfg.selected;
+    if (cfg.effort) {
+      effortSelectEl.value = cfg.effort;
+    }
     branchEl.textContent = 'git · ' + cfg.branch;
     branchEl.title = cfg.tooltip || cfg.branch;
     promptEl.focus();
     requestAnimationFrame(reportSize);
+  }
+
+  function setModels(items, selectedId) {
+    modelSelectEl.innerHTML = '';
+    const autoOpt = document.createElement('option');
+    autoOpt.value = '';
+    autoOpt.textContent = 'Modelo: Auto';
+    modelSelectEl.appendChild(autoOpt);
+    for (const m of items) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.label;
+      modelSelectEl.appendChild(opt);
+    }
+    if (selectedId && Array.from(modelSelectEl.options).some(o => o.value === selectedId)) {
+      modelSelectEl.value = selectedId;
+    }
+  }
+
+  function setConversations(items, activeCid) {
+    chatSelectEl.innerHTML = '';
+    const newOpt = document.createElement('option');
+    newOpt.value = '';
+    newOpt.textContent = '+ Novo chat';
+    chatSelectEl.appendChild(newOpt);
+    for (const c of items) {
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.textContent = c.label;
+      chatSelectEl.appendChild(opt);
+    }
+    if (activeCid && Array.from(chatSelectEl.options).some(o => o.value === activeCid)) {
+      chatSelectEl.value = activeCid;
+      chatSelectEl.classList.add('connected');
+    } else {
+      chatSelectEl.value = '';
+      chatSelectEl.classList.remove('connected');
+    }
   }
 
   function setBranch(branch, tooltip) {
@@ -786,6 +923,9 @@ HTML = r'''<!DOCTYPE html>
     camBtn.disabled = isBusy;
     sendBtn.disabled = isBusy;
     projectEl.disabled = isBusy || !!lockProject;
+    chatSelectEl.disabled = isBusy;
+    modelSelectEl.disabled = isBusy;
+    effortSelectEl.disabled = isBusy;
     if (!isBusy) {
       promptEl.focus();
     }
@@ -837,6 +977,12 @@ HTML = r'''<!DOCTYPE html>
   attachRemove.addEventListener('click', () => sendMsg({ action: 'remove_attach' }));
   closeBtn.addEventListener('click', () => sendMsg({ action: 'close' }));
   projectEl.addEventListener('change', () => sendMsg({ action: 'project', id: projectEl.value }));
+  chatSelectEl.addEventListener('change', () => {
+    chatSelectEl.classList.toggle('connected', !!chatSelectEl.value);
+    sendMsg({ action: 'conversation', id: chatSelectEl.value });
+  });
+  modelSelectEl.addEventListener('change', () => sendMsg({ action: 'model', id: modelSelectEl.value }));
+  effortSelectEl.addEventListener('change', () => sendMsg({ action: 'effort', value: effortSelectEl.value }));
 
   // Arraste somente após mover >= 4px com botão esquerdo pressionado
   function bindDrag(el) {
@@ -863,6 +1009,8 @@ HTML = r'''<!DOCTYPE html>
 
   window.agyAPI = {
     initUI,
+    setModels,
+    setConversations,
     setBranch,
     setNote,
     setBusy,
@@ -1269,12 +1417,29 @@ w.set_skip_taskbar_hint(False)
 
 screen = Gdk.Screen.get_default()
 visual = screen.get_rgba_visual()
-if visual and screen.is_composited():
+IS_COMPOSITED = bool(visual and screen.is_composited())
+if IS_COMPOSITED:
     w.set_visual(visual)
+    w.set_app_paintable(True)
 
 css = Gtk.CssProvider()
-css.load_from_data(b'window, window.background { background-color: transparent; }')
+css.load_from_data(b'window, window.background { background-color: transparent; }' if IS_COMPOSITED else b'window, window.background { background-color: #090b14; }')
 Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def win_set_opacity(win, value):
+    Gtk.Widget.set_opacity(win, value)
+
+
+def win_get_opacity(win):
+    return Gtk.Widget.get_opacity(win)
+
+
+def eval_js(wv, code):
+    if hasattr(wv, 'evaluate_javascript'):
+        wv.evaluate_javascript(code, -1, None, None, None, None, None)
+    else:
+        wv.run_javascript(code, None, None, None)
 
 ucm = WebKit2.UserContentManager()
 settings = WebKit2.Settings()
@@ -1340,7 +1505,108 @@ def position_window(height):
 
 def call_js(fn_name, *args):
     encoded = ', '.join(json.dumps(a) for a in args)
-    webview.run_javascript(f'window.agyAPI && window.agyAPI.{fn_name}({encoded});', None, None, None)
+    eval_js(webview, f'window.agyAPI && window.agyAPI.{fn_name}({encoded});')
+
+
+ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+EFFORT_SUFFIX_RE = re.compile(r'^(.*?)\s*\((Low|Medium|High|XHigh|Max)\)$', re.IGNORECASE)
+UUID_LINE_RE = re.compile(r'^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+')
+
+
+def fetch_models_async():
+    def _worker():
+        grouped = {}
+        order = []
+        try:
+            r = subprocess.run(
+                [CLI_BIN, 'models'],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=8,
+            )
+            for raw_line in (r.stdout or '').splitlines():
+                line = ANSI_RE.sub('', raw_line).strip()
+                if '\t' not in line:
+                    continue
+                mid, label = [p.strip() for p in line.split('\t', 1)]
+                if not mid or not label:
+                    continue
+                m = EFFORT_SUFFIX_RE.match(label)
+                if m:
+                    base_label = m.group(1).strip()
+                    eff = m.group(2).lower()
+                    if base_label not in grouped:
+                        grouped[base_label] = {'id': mid, 'label': base_label, 'variants': {}}
+                        order.append(base_label)
+                    grouped[base_label]['variants'][eff] = mid
+                    if eff in ('medium', 'high') and grouped[base_label]['id'] == mid:
+                        pass
+                    elif eff == 'medium':
+                        grouped[base_label]['id'] = mid
+                else:
+                    if label not in grouped:
+                        grouped[label] = {'id': mid, 'label': label, 'variants': {}}
+                        order.append(label)
+        except Exception:
+            return
+        items = [grouped[k] for k in order]
+        if not items:
+            return
+
+        def _apply():
+            global models_catalog, selected_model
+            models_catalog = items
+            ui_items = [{'id': it['label'], 'label': it['label']} for it in items]
+            valid_ids = {it['label'] for it in items}
+            if selected_model not in valid_ids:
+                selected_model = ''
+            call_js('setModels', ui_items, selected_model)
+            return False
+
+        GLib.idle_add(_apply)
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def fetch_conversations_async():
+    def _worker():
+        parsed = []
+        try:
+            r = subprocess.run(
+                [CLI_BIN, 'conversations', 'list', '--limit', '15'],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=6,
+            )
+            for raw_line in (r.stdout or '').splitlines():
+                line = ANSI_RE.sub('', raw_line).strip()
+                m = UUID_LINE_RE.match(line)
+                if not m:
+                    continue
+                conv_id = m.group(1)
+                parts = re.split(r'\s{2,}', line)
+                status = parts[3].strip().lower() if len(parts) > 3 else 'idle'
+                title = parts[4].strip() if len(parts) > 4 else '(sem título)'
+                if title == '(untitled)':
+                    title = f'Chat {conv_id[:8]}'
+                if len(title) > 28:
+                    title = title[:27] + '…'
+                prefix = '● ' if status == 'active' else ''
+                parsed.append({'id': conv_id, 'label': f'{prefix}{title}', 'active': status == 'active'})
+        except Exception:
+            return
+
+        def _apply():
+            global conversations_catalog
+            conversations_catalog = parsed
+            call_js('setConversations', parsed, cid or '')
+            return False
+
+        GLib.idle_add(_apply)
+
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 def clear_attachment():
@@ -1400,7 +1666,7 @@ def restore_main_widget(note_text=None):
     global capturing, capture_seq
     capturing = False
     capture_seq += 1
-    w.set_opacity(1.0)
+    win_set_opacity(w, 1.0)
     w.show()
     position_window(current_win_h)
     w.present()
@@ -1489,9 +1755,10 @@ def open_themed_overlay(full_pixbuf):
         ov.set_keep_above(True)
         ov.set_skip_taskbar_hint(True)
         ov.set_skip_pager_hint(True)
-        if visual and screen.is_composited():
+        if IS_COMPOSITED:
             ov.set_visual(visual)
-        ov.set_opacity(0.0)
+            ov.set_app_paintable(True)
+        win_set_opacity(ov, 0.0)
 
         ov_ucm = WebKit2.UserContentManager()
         ov_settings = WebKit2.Settings()
@@ -1504,8 +1771,8 @@ def open_themed_overlay(full_pixbuf):
         ov_wv.connect('decide-policy', on_decide_policy)
 
         def reveal_window(win_ref, should_focus):
-            if win_ref in overlay_windows and win_ref.get_opacity() < 1.0:
-                win_ref.set_opacity(1.0)
+            if win_ref in overlay_windows and win_get_opacity(win_ref) < 1.0:
+                win_set_opacity(win_ref, 1.0)
                 if should_focus:
                     win_ref.present()
             return False
@@ -1633,69 +1900,100 @@ def capture_portal_interactive(seq):
             restore_main_widget('Captura indisponível  ·  use Ctrl+V')
 
 
+def capture_cli_fallback(seq):
+    """Fallback para ambientes sem xdg-desktop-portal (KDE/XFCE/i3/Sway/Mint)."""
+    shot_file = tmp_dir / f'full-{seq}.png'
+    candidates = [
+        (['spectacle', '-b', '-n', '-o', str(shot_file)], 'spectacle'),
+        (['xfce4-screenshooter', '-f', '-s', str(shot_file)], 'xfce4-screenshooter'),
+        (['gnome-screenshot', '-f', str(shot_file)], 'gnome-screenshot'),
+        (['grim', str(shot_file)], 'grim'),
+        (['scrot', str(shot_file)], 'scrot'),
+    ]
+    for cmd, bin_name in candidates:
+        if not shutil.which(bin_name):
+            continue
+        try:
+            r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            if r.returncode == 0 and shot_file.exists():
+                full_pix = GdkPixbuf.Pixbuf.new_from_file(str(shot_file))
+                try:
+                    shot_file.unlink()
+                except OSError:
+                    pass
+                if seq == capture_seq:
+                    open_themed_overlay(full_pix)
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def capture_portal():
     global capturing, capture_seq
     if busy or capturing:
         return
-    try:
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    except GLib.Error:
-        call_js('setNote', 'Captura indisponível  ·  use Ctrl+V')
-        return
     capturing = True
     capture_seq += 1
     seq = capture_seq
-    dest = 'org.freedesktop.portal.Desktop'
-    token = f'agy{os.getpid()}_{GLib.get_monotonic_time()}'
-    path = '/org/freedesktop/portal/desktop/request/' + bus.get_unique_name()[1:].replace('.', '_') + '/' + token
-
-    def response(_conn, _sender, _obj, _iface, _signal, params):
-        bus.signal_unsubscribe(sub)
-        code, data = params.unpack()
-        file_path = None
-        if 'uri' in data:
-            try:
-                file_path = Gio.File.new_for_uri(data['uri']).get_path()
-            except Exception:
-                file_path = None
-        if seq != capture_seq:
-            safe_unlink_portal_file(file_path)
-            return
-        if code == 1:
-            safe_unlink_portal_file(file_path)
-            restore_main_widget('Captura cancelada  ·  Ctrl+V cola imagem')
-            return
-        if code != 0 or not file_path:
-            safe_unlink_portal_file(file_path)
-            capture_portal_interactive(seq)
-            return
-        try:
-            full_pix = GdkPixbuf.Pixbuf.new_from_file(file_path)
-        except Exception:
-            safe_unlink_portal_file(file_path)
-            capture_portal_interactive(seq)
-            return
-        safe_unlink_portal_file(file_path)
-        try:
-            open_themed_overlay(full_pix)
-        except Exception as exc:
-            close_overlays()
-            restore_main_widget(f'Erro no overlay: {exc}')
-
-    sub = bus.signal_subscribe(
-        dest,
-        'org.freedesktop.portal.Request',
-        'Response',
-        path,
-        None,
-        Gio.DBusSignalFlags.NONE,
-        response,
-    )
 
     def launch():
         if seq != capture_seq:
-            bus.signal_unsubscribe(sub)
             return False
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        except GLib.Error:
+            if not capture_cli_fallback(seq):
+                restore_main_widget('Captura indisponível  ·  use Ctrl+V')
+            return False
+        dest = 'org.freedesktop.portal.Desktop'
+        token = f'agy{os.getpid()}_{GLib.get_monotonic_time()}'
+        path = '/org/freedesktop/portal/desktop/request/' + bus.get_unique_name()[1:].replace('.', '_') + '/' + token
+
+        def response(_conn, _sender, _obj, _iface, _signal, params):
+            bus.signal_unsubscribe(sub)
+            code, data = params.unpack()
+            file_path = None
+            if 'uri' in data:
+                try:
+                    file_path = Gio.File.new_for_uri(data['uri']).get_path()
+                except Exception:
+                    file_path = None
+            if seq != capture_seq:
+                safe_unlink_portal_file(file_path)
+                return
+            if code == 1:
+                safe_unlink_portal_file(file_path)
+                restore_main_widget('Captura cancelada  ·  Ctrl+V cola imagem')
+                return
+            if code != 0 or not file_path:
+                safe_unlink_portal_file(file_path)
+                if not capture_cli_fallback(seq):
+                    capture_portal_interactive(seq)
+                return
+            try:
+                full_pix = GdkPixbuf.Pixbuf.new_from_file(file_path)
+            except Exception:
+                safe_unlink_portal_file(file_path)
+                if not capture_cli_fallback(seq):
+                    capture_portal_interactive(seq)
+                return
+            safe_unlink_portal_file(file_path)
+            try:
+                open_themed_overlay(full_pix)
+            except Exception as exc:
+                close_overlays()
+                restore_main_widget(f'Erro no overlay: {exc}')
+
+        sub = bus.signal_subscribe(
+            dest,
+            'org.freedesktop.portal.Request',
+            'Response',
+            path,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            response,
+        )
         try:
             bus.call_sync(
                 dest,
@@ -1713,11 +2011,11 @@ def capture_portal():
             )
         except GLib.Error:
             bus.signal_unsubscribe(sub)
-            if seq == capture_seq:
+            if seq == capture_seq and not capture_cli_fallback(seq):
                 capture_portal_interactive(seq)
         return False
 
-    w.set_opacity(0.0)
+    win_set_opacity(w, 0.0)
     w.hide()
     GLib.timeout_add(90, launch)
 
@@ -1735,8 +2033,24 @@ def done(result):
     return False
 
 
+def resolve_model_args():
+    args = []
+    if selected_model:
+        entry = next((m for m in models_catalog if m['label'] == selected_model), None)
+        if entry:
+            variants = entry.get('variants') or {}
+            if selected_effort and selected_effort in variants:
+                args += ['--model', variants[selected_effort]]
+                return args
+            args += ['--model', entry['id']]
+    if selected_effort:
+        args += ['--effort', selected_effort]
+    return args
+
+
 def run_agy(question, image_for_turn):
     cmd = [CLI_BIN, '--output-format', 'json']
+    cmd += resolve_model_args()
     if cid:
         cmd += ['--conversation', cid]
     if image_for_turn and image_for_turn.exists():
@@ -1780,11 +2094,7 @@ def handle_submit(text):
     if current_branch(root) != ref:
         call_js('setNote', 'A branch mudou. Reabra o widget para confirmar.')
         return
-    try:
-        pref.parent.mkdir(parents=True, exist_ok=True)
-        pref.write_text(str(root))
-    except OSError:
-        pass
+    save_state(str(root), selected_model, selected_effort)
 
     image_for_turn = attached_image
     clear_attachment()
@@ -1806,7 +2116,7 @@ def close_widget(*_args):
 
 
 def on_js_message(_ucm, js_result):
-    global root, ref, user_dragged
+    global root, ref, user_dragged, cid, selected_model, selected_effort
     try:
         raw = js_result.get_js_value().to_string()
         msg = json.loads(raw)
@@ -1818,12 +2128,16 @@ def on_js_message(_ucm, js_result):
             'initUI',
             {
                 'logo': LOGO_URI,
+                'composited': IS_COMPOSITED,
                 'projects': [{'id': p['id'], 'label': p['label']} for p in PROJECTS],
                 'selected': str(root),
+                'effort': selected_effort,
                 'branch': ref,
                 'tooltip': f'{root} ({ref})',
             },
         )
+        fetch_models_async()
+        fetch_conversations_async()
     elif action == 'resize':
         position_window(msg.get('height', current_win_h))
     elif action == 'project' and not busy and not cid:
@@ -1832,6 +2146,23 @@ def on_js_message(_ucm, js_result):
             root = PROJECT_MAP[pid]['path']
             ref = current_branch(root)
             call_js('setBranch', ref, f'{root} ({ref})')
+            save_state(str(root), selected_model, selected_effort)
+    elif action == 'conversation' and not busy:
+        new_cid = str(msg.get('id') or '').strip()
+        cid = new_cid or None
+        call_js('setBusy', False, bool(cid))
+        if cid:
+            item = next((c for c in conversations_catalog if c['id'] == cid), None)
+            label = item['label'].lstrip('● ') if item else cid[:8]
+            call_js('setNote', f'Conectado ao chat: {label}')
+        else:
+            call_js('setNote', 'Novo chat · Ctrl+V imagem')
+    elif action == 'model' and not busy:
+        selected_model = str(msg.get('id') or '').strip()
+        save_state(str(root), selected_model, selected_effort)
+    elif action == 'effort' and not busy:
+        selected_effort = str(msg.get('value') or '').strip()
+        save_state(str(root), selected_model, selected_effort)
     elif action == 'submit':
         handle_submit(msg.get('text', ''))
     elif action == 'capture':
@@ -1875,16 +2206,20 @@ def focus():
         close_overlays()
         restore_main_widget('Captura cancelada  ·  Ctrl+V cola imagem')
         return True
-    w.set_opacity(1.0)
+    win_set_opacity(w, 1.0)
     w.show()
     if not user_dragged:
         position_window(current_win_h)
     w.present()
     call_js('focusInput')
+    fetch_conversations_async()
     return True
 
 
-GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, focus)
+if GLibUnix and hasattr(GLibUnix, 'signal_add'):
+    GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, focus)
+else:
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, focus)
 lock.seek(0)
 lock.truncate()
 lock.write(str(os.getpid()))

@@ -18,7 +18,7 @@
 
 **Antigravity Bar** é um widget flutuante de desktop em estilo **Dark Glass + Neon Glow 3D** para acionar o [Antigravity CLI (`agy`)](https://antigravity.google) sem precisar alternar para o terminal. Ele abre ancorado na parte inferior da tela, identifica a branch Git do projeto selecionado, permite capturar qualquer região da tela em um overlay próprio multi-monitor e mantém a conversa contínua acima da barra.
 
-> **Estado atual:** a barra flutuante, o seletor de projetos/branch, a colagem de imagens via `Ctrl+V`, o overlay temático multi-monitor em Canvas 2D (60 FPS) e o chat contínuo com o `agy` estão implementados e em uso diário no Ubuntu/GNOME.
+> **Estado atual:** a barra flutuante, o seletor de projetos/branch, a escolha de modelo e effort, a conexão a chats existentes, a colagem de imagens via `Ctrl+V`, o overlay temático multi-monitor em Canvas 2D (60 FPS) e o chat contínuo com o `agy` estão implementados e compatíveis com múltiplos ambientes Linux.
 
 ## Prévia do fluxo
 
@@ -45,14 +45,16 @@ Usar agentes de código via CLI é rápido, mas alternar janelas e lidar manualm
 - **Acesso imediato:** instância única ativada por atalho global (`SIGUSR1` traz o foco sem abrir janelas duplicadas).
 - **Posicionamento não intrusivo:** abre centralizada na parte inferior do monitor onde está o cursor e expande para cima quando o chat ou a prévia estão visíveis.
 - **Capturador próprio e temático:** overlay fullscreen em `<canvas>` 2D com guias de precisão, seleção neon e recorte PNG sem perda — sem depender da UI padrão de screenshot e apagando automaticamente o arquivo temporário do portal.
-- **Contexto de repositório:** seletor rápido de projetos configuráveis com leitura automática da branch Git e proteção caso a branch mude durante a sessão.
+- **Contexto de repositório e chats:** seletor rápido de projetos configuráveis com leitura automática da branch Git, além de seletor para **conectar a um chat existente** (`--conversation`) e reutilizar o contexto dele nas edições visuais ou perguntas.
+- **Modelo e Effort na barra:** escolha dinâmica do modelo (`agy models`) e do nível de raciocínio (`Low`, `Medium`, `High`, `XHigh`, `Max`) diretamente nas pílulas do rodapé, com persistência automática.
+- **Compatibilidade multi-Linux:** funciona em GNOME, KDE Plasma, XFCE, Cinnamon e WMs com X11 ou Wayland/XWayland, com fallback visual limpo para ambientes sem compositor, `WEBKIT_DISABLE_DMABUF_RENDERER=1` para estabilidade em NVIDIA/Mesa e fallback de captura (`spectacle`, `xfce4-screenshooter`, `gnome-screenshot`, `grim`, `scrot`).
 - **Segurança local:** recortes salvos com `umask 0o077` / `0600` em `$XDG_RUNTIME_DIR`, navegação externa bloqueada no WebView e renderização de mensagens com `textContent`.
 
 ## Requisitos
 
-- Linux com ambiente gráfico **GNOME** (X11 ou Wayland com XWayland ativo para posicionamento na base da tela).
+- Linux com ambiente gráfico **GNOME, KDE Plasma, XFCE, Cinnamon ou similar** (X11 ou Wayland; em Wayland, XWayland permite posicionamento exato na base da tela).
 - **Antigravity CLI (`agy`)** instalado e autenticado.
-- `python3`, `git`, `xdg-desktop-portal` e os bindings GTK 3 / WebKit2 / Pillow.
+- `python3`, `git`, `xdg-desktop-portal` (ou `spectacle` / `xfce4-screenshooter` / `gnome-screenshot` / `grim` / `scrot`) e os bindings GTK 3 / WebKit2 / Pillow.
 
 No **Ubuntu / Debian**:
 
@@ -145,10 +147,11 @@ Edite `~/.config/antigravity-bar/config.json` para cadastrar os seus projetos:
 - [x] **Barra flutuante sem moldura:** visual Dark Glass + Neon Glow 3D ancorado na base da tela.
 - [x] **Contexto de projeto e Git:** seletor configurável com detecção automática de branch e memória do último projeto.
 - [x] **Capturador temático próprio:** overlay multi-monitor em Canvas 2D (60 FPS) com limpeza automática do arquivo do portal.
-- [x] **Chat contínuo:** reutilização de `--conversation` do `agy` com expansão automática para cima.
+- [x] **Chat contínuo e conexão a chats existentes:** reutilização de `--conversation` do `agy` e seletor de conversas recentes direto na barra.
+- [x] **Seletor de Modelo e Effort:** carregamento assíncrono de `agy models` e escolha de nível de raciocínio (`--effort`).
+- [x] **Compatibilidade multi-Linux:** correção de deprecation warnings, suporte a ambientes sem compositor e fallback de captura fora do GNOME.
 - [ ] **Temas configuráveis:** presets de cor do neon glow diretamente pelo `config.json`.
-- [ ] **Histórico rápido:** navegação pelas últimas conversas abertas pelo widget.
-- [ ] **Empacotamento:** suporte opcional a `.deb` e integração com outros ambientes Wayland (KDE/wlroots).
+- [ ] **Empacotamento:** suporte opcional a `.deb` / AppImage.
 
 ## Acompanhe o desenvolvimento
 
