@@ -44,8 +44,9 @@ Usar agentes de código via CLI é rápido, mas alternar janelas e lidar manualm
 
 - **Acesso imediato:** instância única ativada por atalho global (`SIGUSR1` traz o foco sem abrir janelas duplicadas).
 - **Posicionamento não intrusivo:** abre centralizada na parte inferior do monitor onde está o cursor e expande para cima quando o chat ou a prévia estão visíveis.
-- **Capturador próprio e temático:** overlay fullscreen em `<canvas>` 2D com guias de precisão, seleção neon e recorte PNG sem perda — sem depender da UI padrão de screenshot e apagando automaticamente o arquivo temporário do portal.
-- **Contexto de repositório e chats:** seletor rápido de projetos configuráveis com leitura automática da branch Git, além de seletor para **conectar a um chat existente** (`--conversation`) e reutilizar o contexto dele nas edições visuais ou perguntas.
+- **Capturador próprio e temático:** overlay fullscreen em `<canvas>` 2D com guias de precisão, seleção neon, **anotação rápida com setas/destaques** (segurando `Shift` ao soltar) e recorte PNG sem perda — apagando automaticamente o arquivo temporário do portal.
+- **Respostas em tempo real (streaming) e Markdown:** consome `--output-format stream-json` com botão **Parar** (`■`) durante a execução, renderiza blocos de código com botão **Copiar**, negrito, títulos e listas de forma segura.
+- **Contexto de repositório e chats:** seletor rápido com busca e navegação por teclado (`↑`/`↓`/`Enter`), leitura automática da branch Git, além de **conectar a um chat existente** (`--conversation`) carregando as últimas mensagens recentes do histórico local.
 - **Modelo e Effort na barra:** escolha dinâmica do modelo (`agy models`) e do nível de raciocínio (`Low`, `Medium`, `High`, `XHigh`, `Max`) diretamente nas pílulas do rodapé, com persistência automática.
 - **Compatibilidade multi-Linux:** funciona em GNOME, KDE Plasma, XFCE, Cinnamon e WMs com X11 ou Wayland/XWayland, com fallback visual limpo para ambientes sem compositor, `WEBKIT_DISABLE_DMABUF_RENDERER=1` para estabilidade em NVIDIA/Mesa e fallback de captura (`spectacle`, `xfce4-screenshooter`, `gnome-screenshot`, `grim`, `scrot`).
 - **Segurança local:** recortes salvos com `umask 0o077` / `0600` em `$XDG_RUNTIME_DIR`, navegação externa bloqueada no WebView e renderização de mensagens com `textContent`.
@@ -126,8 +127,11 @@ Edite `~/.config/antigravity-bar/config.json` para cadastrar os seus projetos:
 | Ação | Como usar |
 | --- | --- |
 | Abrir ou focar a barra | `Ctrl + Shift + Espaço` (atalho global) |
-| Capturar área da tela | Clique no ícone da câmera e arraste sobre a área desejada |
+| Capturar área da tela | Clique no ícone da câmera e arraste (anexa ao soltar) |
+| Anotar captura (setas e destaques) | Segure `Shift` ao soltar a seleção (`Ctrl` alterna retângulo, `Ctrl+Z` desfaz, `Enter` anexa) |
 | Colar imagem da área de transferência | `Ctrl + V` (quando há imagem copiada; texto cola normalmente) |
+| Filtrar projetos, chats ou modelos | Abra a pílula, digite para filtrar, use `↑`/`↓` e `Enter` |
+| Parar resposta em andamento | Clique no botão vermelho `■` ou pressione `Esc` |
 | Cancelar captura | `Esc` ou botão direito do mouse |
 | Mover o widget | Clique e arraste pela área da logo ou pelo rodapé |
 | Enviar mensagem / continuar conversa | `Enter` ou botão `↑` |
@@ -142,14 +146,22 @@ Edite `~/.config/antigravity-bar/config.json` para cadastrar os seus projetos:
 | Overlay de captura (WebKit2 + Canvas 2D) | Uma janela fullscreen por monitor, guias de precisão, seleção acelerada em `<canvas>` e recorte lossless a partir do `GdkPixbuf` original |
 | Portal XDG (`org.freedesktop.portal.Screenshot`) | Captura silenciosa (`interactive=False`) com limpeza imediata do PNG temporário e fallback automático para o seletor interativo do sistema |
 
+## Testes
+
+Execute a suíte de testes unitários localmente (não requer ambiente gráfico):
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
 ## Roadmap
 
-- [x] **Barra flutuante sem moldura:** visual Dark Glass + Neon Glow 3D ancorado na base da tela.
-- [x] **Contexto de projeto e Git:** seletor configurável com detecção automática de branch e memória do último projeto.
-- [x] **Capturador temático próprio:** overlay multi-monitor em Canvas 2D (60 FPS) com limpeza automática do arquivo do portal.
-- [x] **Chat contínuo e conexão a chats existentes:** reutilização de `--conversation` do `agy` e seletor de conversas recentes direto na barra.
+- [x] **Barra flutuante sem moldura:** visual Dark Glass + Neon Glow 3D ancorado na base da tela com click-through XShape.
+- [x] **Contexto de projeto e Git:** seletor configurável com busca, navegação por teclado e detecção automática de branch.
+- [x] **Capturador temático próprio:** overlay multi-monitor em Canvas 2D (60 FPS) com modo de anotação (setas/destaques).
+- [x] **Chat contínuo, streaming e Markdown:** `--output-format stream-json`, botão Parar (`■`), blocos de código com Copiar e prévia do histórico recente ao conectar em chats existentes.
 - [x] **Seletor de Modelo e Effort:** carregamento assíncrono de `agy models` e escolha de nível de raciocínio (`--effort`).
-- [x] **Compatibilidade multi-Linux:** correção de deprecation warnings, suporte a ambientes sem compositor e fallback de captura fora do GNOME.
+- [x] **Compatibilidade multi-Linux e CI:** zero deprecation warnings, suporte a ambientes sem compositor, fallback de captura fora do GNOME e testes no GitHub Actions.
 - [ ] **Temas configuráveis:** presets de cor do neon glow diretamente pelo `config.json`.
 - [ ] **Empacotamento:** suporte opcional a `.deb` / AppImage.
 

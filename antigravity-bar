@@ -4,6 +4,7 @@ import ctypes
 import fcntl
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -15,7 +16,9 @@ import tempfile
 import threading
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
+
+IMPORT_ONLY = os.environ.get('ANTIGRAVITY_BAR_IMPORT_ONLY') == '1'
 
 # Evita tela preta/artefatos do WebKit2GTK em drivers NVIDIA/Mesa no Linux
 os.environ.setdefault('WEBKIT_DISABLE_DMABUF_RENDERER', '1')
@@ -23,39 +26,44 @@ os.environ.setdefault('WEBKIT_DISABLE_DMABUF_RENDERER', '1')
 if os.environ.get('DISPLAY'):
     os.environ.setdefault('GDK_BACKEND', 'x11')
 
-import gi
+if not IMPORT_ONLY:
+    import gi
 
-gi.require_version('Gtk', '3.0')
-gi.require_version('Gdk', '3.0')
-try:
-    gi.require_version('WebKit2', '4.1')
-except ValueError:
-    gi.require_version('WebKit2', '4.0')
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, WebKit2
-try:
-    from gi.repository import GLibUnix
-except Exception:
-    GLibUnix = None
+    gi.require_version('Gtk', '3.0')
+    gi.require_version('Gdk', '3.0')
+    try:
+        gi.require_version('WebKit2', '4.1')
+    except ValueError:
+        gi.require_version('WebKit2', '4.0')
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, WebKit2
+    try:
+        from gi.repository import GLibUnix
+    except Exception:
+        GLibUnix = None
 
 os.umask(0o077)
 
 runtime = Path(os.environ.get('XDG_RUNTIME_DIR') or tempfile.gettempdir())
 lock_path = runtime / f'antigravity-bar-{os.getuid()}.lock'
-lock = open(lock_path, 'a+')
-try:
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    lock.seek(0)
-    pid = lock.read().strip()
+lock = None
+tmp = None
+tmp_dir = runtime
+if not IMPORT_ONLY:
+    lock = open(lock_path, 'a+')
     try:
-        if pid.isdigit() and b'antigravity-bar' in Path(f'/proc/{pid}/cmdline').read_bytes():
-            os.kill(int(pid), signal.SIGUSR1)
-    except OSError:
-        pass
-    sys.exit(0)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.seek(0)
+        pid = lock.read().strip()
+        try:
+            if pid.isdigit() and b'antigravity-bar' in Path(f'/proc/{pid}/cmdline').read_bytes():
+                os.kill(int(pid), signal.SIGUSR1)
+        except OSError:
+            pass
+        sys.exit(0)
 
-tmp = tempfile.TemporaryDirectory(prefix='agy-bar-', dir=runtime)
-tmp_dir = Path(tmp.name)
+    tmp = tempfile.TemporaryDirectory(prefix='agy-bar-', dir=runtime)
+    tmp_dir = Path(tmp.name)
 home = Path.home()
 config_dir = home / '.config/antigravity-bar'
 config_file = config_dir / 'config.json'
@@ -447,6 +455,88 @@ HTML = r'''<!DOCTYPE html>
   .msg.user .msg-sender { color: #a5b4fc; }
   .msg.agy .msg-sender  { color: #67e8f9; }
   .msg.error .msg-sender { color: #f87171; }
+  .msg-divider {
+    align-self: center;
+    font-size: 10.5px;
+    color: rgba(148, 163, 184, 0.72);
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: rgba(30, 41, 59, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+  }
+  .md-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    white-space: normal;
+  }
+  .md-p {
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .md-h {
+    font-weight: 700;
+    color: #f1f5f9;
+    margin-top: 2px;
+  }
+  .md-ul {
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .md-code-inline {
+    font-family: "Ubuntu Sans Mono", "DejaVu Sans Mono", monospace;
+    font-size: 12px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    border-radius: 6px;
+    padding: 1px 5px;
+    color: #bae6fd;
+  }
+  .md-pre-wrap {
+    border-radius: 12px;
+    overflow: hidden;
+    background: rgba(6, 9, 18, 0.96);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    margin: 2px 0;
+  }
+  .md-pre-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 10px;
+    background: rgba(20, 27, 46, 0.92);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    font-family: "Ubuntu Sans Mono", "DejaVu Sans Mono", monospace;
+    font-size: 10.5px;
+    color: #94a3b8;
+  }
+  .md-copy-btn {
+    background: rgba(79, 110, 247, 0.20);
+    border: 1px solid rgba(147, 197, 253, 0.34);
+    border-radius: 7px;
+    color: #dbeafe;
+    font-family: inherit;
+    font-size: 10.5px;
+    padding: 2px 8px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+  .md-copy-btn:hover {
+    background: rgba(79, 110, 247, 0.38);
+  }
+  .md-pre {
+    padding: 9px 11px;
+    overflow-x: auto;
+    font-family: "Ubuntu Sans Mono", "DejaVu Sans Mono", monospace;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #e2e8f0;
+    white-space: pre;
+    -webkit-user-select: text;
+    user-select: text;
+  }
 
   /* Prévia de imagem anexada */
   .attach-bar {
@@ -651,6 +741,17 @@ HTML = r'''<!DOCTYPE html>
     cursor: default;
     animation: none;
   }
+  .send-btn.stop-mode {
+    border-color: rgba(254, 202, 202, 0.72);
+    background:
+      radial-gradient(38px 26px at 22% 16%, rgba(254, 226, 226, 0.85), transparent 64%),
+      linear-gradient(140deg, #f87171 0%, #ef4444 48%, #b91c1c 100%);
+    box-shadow:
+      inset 0 2px 3px rgba(255, 255, 255, 0.75),
+      0 0 22px rgba(239, 68, 68, 0.62),
+      0 6px 16px rgba(0, 0, 0, 0.62);
+    animation: none;
+  }
 
   /* Rodapé discreto */
   .meta-row {
@@ -770,6 +871,28 @@ HTML = r'''<!DOCTYPE html>
     text-transform: uppercase;
     color: rgba(165, 180, 252, 0.78);
     padding: 2px 8px 4px 8px;
+  }
+  .picker-search {
+    width: 100%;
+    border: 1px solid rgba(148, 163, 184, 0.26);
+    border-radius: 10px;
+    background: rgba(8, 10, 19, 0.92);
+    color: #f1f5f9;
+    padding: 6px 10px;
+    font-family: inherit;
+    font-size: 12px;
+    outline: none;
+    margin-bottom: 4px;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  .picker-search:focus {
+    border-color: rgba(147, 197, 253, 0.65);
+  }
+  .picker-item.kb-focus {
+    background: rgba(99, 102, 241, 0.22);
+    border-color: rgba(147, 197, 253, 0.36);
+    color: #ffffff;
   }
   .picker-item {
     display: flex;
@@ -955,9 +1078,14 @@ HTML = r'''<!DOCTYPE html>
   };
 
   let closeTimer = 0;
+  let activePickerKeyHandler = null;
   function closePicker() {
     const wasOpen = !!uiState.openPicker;
     uiState.openPicker = null;
+    if (activePickerKeyHandler) {
+      document.removeEventListener('keydown', activePickerKeyHandler);
+      activePickerKeyHandler = null;
+    }
     pickerDrawer.classList.remove('visible');
     [projectBtn, chatBtn, modelBtn, effortBtn].forEach(b => b.classList.remove('open'));
     if (wasOpen) {
@@ -991,26 +1119,90 @@ HTML = r'''<!DOCTYPE html>
     head.textContent = title;
     pickerPanel.appendChild(head);
 
-    for (const item of items) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'picker-item' + (item.id === currentId ? ' active' : '');
-      const span = document.createElement('span');
-      span.textContent = item.label;
-      btn.appendChild(span);
-      if (item.id === currentId) {
-        const check = document.createElement('span');
-        check.textContent = '✓';
-        btn.appendChild(check);
-      }
-      btn.addEventListener('click', () => {
-        closePicker();
-        onPick(item);
-      });
-      pickerPanel.appendChild(btn);
+    let searchInput = null;
+    if (items.length > 4) {
+      searchInput = document.createElement('input');
+      searchInput.type = 'text';
+      searchInput.className = 'picker-search';
+      searchInput.placeholder = 'Filtrar… (↑/↓ navega · Enter seleciona)';
+      searchInput.autocomplete = 'off';
+      pickerPanel.appendChild(searchInput);
     }
+
+    const listWrap = document.createElement('div');
+    listWrap.style.display = 'flex';
+    listWrap.style.flexDirection = 'column';
+    listWrap.style.gap = '4px';
+    pickerPanel.appendChild(listWrap);
+
+    let filtered = items.slice();
+    let kbIdx = Math.max(0, filtered.findIndex(x => x.id === currentId));
+
+    function renderItems() {
+      listWrap.innerHTML = '';
+      if (kbIdx >= filtered.length) kbIdx = Math.max(0, filtered.length - 1);
+      filtered.forEach((item, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'picker-item' + (item.id === currentId ? ' active' : '') + (idx === kbIdx ? ' kb-focus' : '');
+        const span = document.createElement('span');
+        span.textContent = item.label;
+        btn.appendChild(span);
+        if (item.id === currentId) {
+          const check = document.createElement('span');
+          check.textContent = '✓';
+          btn.appendChild(check);
+        }
+        btn.addEventListener('click', () => {
+          closePicker();
+          onPick(item);
+        });
+        listWrap.appendChild(btn);
+      });
+      const focused = listWrap.children[kbIdx];
+      if (focused && focused.scrollIntoView) {
+        focused.scrollIntoView({ block: 'nearest' });
+      }
+      requestAnimationFrame(reportLayout);
+    }
+
+    function handlePickerNav(e) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (filtered.length) { kbIdx = (kbIdx + 1) % filtered.length; renderItems(); }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (filtered.length) { kbIdx = (kbIdx - 1 + filtered.length) % filtered.length; renderItems(); }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (filtered[kbIdx]) {
+          const chosen = filtered[kbIdx];
+          closePicker();
+          onPick(chosen);
+        }
+      }
+    }
+
+    if (searchInput) {
+      searchInput.addEventListener('input', () => {
+        const q = searchInput.value.trim().toLowerCase();
+        filtered = q ? items.filter(it => it.label.toLowerCase().includes(q)) : items.slice();
+        kbIdx = 0;
+        renderItems();
+      });
+    }
+    if (activePickerKeyHandler) {
+      document.removeEventListener('keydown', activePickerKeyHandler);
+    }
+    activePickerKeyHandler = handlePickerNav;
+    document.addEventListener('keydown', activePickerKeyHandler);
+
+    renderItems();
     pickerDrawer.classList.add('visible');
-    requestAnimationFrame(reportLayout);
+    requestAnimationFrame(() => {
+      reportLayout();
+      if (searchInput) searchInput.focus();
+    });
   }
 
   function syncLabels() {
@@ -1092,11 +1284,19 @@ HTML = r'''<!DOCTYPE html>
     noteEl.textContent = text;
   }
 
+  const SEND_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+  const STOP_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>';
+  let isBusyUI = false;
+
   function setBusy(isBusy, lockProject) {
+    isBusyUI = !!isBusy;
     if (isBusy) closePicker();
     promptEl.disabled = isBusy;
     camBtn.disabled = isBusy;
-    sendBtn.disabled = isBusy;
+    sendBtn.disabled = false;
+    sendBtn.classList.toggle('stop-mode', isBusy);
+    sendBtn.innerHTML = isBusy ? STOP_SVG : SEND_SVG;
+    sendBtn.title = isBusy ? 'Parar execução (Esc)' : 'Enviar ao Antigravity (Enter)';
     projectBtn.disabled = isBusy || !!lockProject;
     chatBtn.disabled = isBusy;
     modelBtn.disabled = isBusy;
@@ -1104,6 +1304,179 @@ HTML = r'''<!DOCTYPE html>
     if (!isBusy) {
       promptEl.focus();
     }
+  }
+
+  function renderInline(parent, text) {
+    const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+    let last = 0;
+    let m;
+    while ((m = tokenRe.exec(text)) !== null) {
+      if (m.index > last) {
+        parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+      }
+      const tok = m[0];
+      if (tok.startsWith('`')) {
+        const code = document.createElement('code');
+        code.className = 'md-code-inline';
+        code.textContent = tok.slice(1, -1);
+        parent.appendChild(code);
+      } else {
+        const strong = document.createElement('strong');
+        strong.textContent = tok.slice(2, -2);
+        parent.appendChild(strong);
+      }
+      last = m.index + tok.length;
+    }
+    if (last < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(last)));
+    }
+  }
+
+  function renderMarkdown(container, text) {
+    container.innerHTML = '';
+    const fenceRe = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
+    let pos = 0;
+    let m;
+    const renderPlainBlock = (chunk) => {
+      const lines = chunk.split('\n');
+      let ul = null;
+      const flushUl = () => { if (ul) { container.appendChild(ul); ul = null; } };
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          flushUl();
+          continue;
+        }
+        const hMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
+        const liMatch = trimmed.match(/^[-*]\s+(.+)$/);
+        if (hMatch) {
+          flushUl();
+          const h = document.createElement('div');
+          h.className = 'md-h';
+          renderInline(h, hMatch[1]);
+          container.appendChild(h);
+        } else if (liMatch) {
+          if (!ul) {
+            ul = document.createElement('ul');
+            ul.className = 'md-ul';
+          }
+          const li = document.createElement('li');
+          renderInline(li, liMatch[1]);
+          ul.appendChild(li);
+        } else {
+          flushUl();
+          const p = document.createElement('div');
+          p.className = 'md-p';
+          renderInline(p, line);
+          container.appendChild(p);
+        }
+      }
+      flushUl();
+    };
+
+    while ((m = fenceRe.exec(text)) !== null) {
+      if (m.index > pos) {
+        renderPlainBlock(text.slice(pos, m.index));
+      }
+      const lang = m[1] || 'código';
+      const codeStr = m[2].replace(/\n$/, '');
+      const wrap = document.createElement('div');
+      wrap.className = 'md-pre-wrap';
+      const head = document.createElement('div');
+      head.className = 'md-pre-head';
+      const langSpan = document.createElement('span');
+      langSpan.textContent = lang;
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'md-copy-btn';
+      copyBtn.textContent = 'Copiar';
+      copyBtn.addEventListener('click', () => {
+        sendMsg({ action: 'copy', text: codeStr });
+        copyBtn.textContent = 'Copiado ✓';
+        setTimeout(() => { copyBtn.textContent = 'Copiar'; }, 1500);
+      });
+      head.appendChild(langSpan);
+      head.appendChild(copyBtn);
+      const pre = document.createElement('pre');
+      pre.className = 'md-pre';
+      pre.textContent = codeStr;
+      wrap.appendChild(head);
+      wrap.appendChild(pre);
+      container.appendChild(wrap);
+      pos = m.index + m[0].length;
+    }
+    if (pos < text.length) {
+      renderPlainBlock(text.slice(pos));
+    }
+  }
+
+  let streamBodyEl = null;
+  let streamAcc = '';
+
+  function startStream() {
+    const div = document.createElement('div');
+    div.className = 'msg agy';
+    const head = document.createElement('span');
+    head.className = 'msg-sender';
+    head.textContent = 'Antigravity';
+    const body = document.createElement('div');
+    body.className = 'md-body';
+    const p = document.createElement('div');
+    p.className = 'md-p';
+    p.textContent = '…';
+    body.appendChild(p);
+    div.appendChild(head);
+    div.appendChild(body);
+    chat.appendChild(div);
+    chat.classList.add('visible');
+    chat.scrollTop = chat.scrollHeight;
+    streamBodyEl = body;
+    streamAcc = '';
+    requestAnimationFrame(reportLayout);
+  }
+
+  function appendStreamDelta(delta) {
+    if (!streamBodyEl) startStream();
+    streamAcc += delta;
+    streamBodyEl.innerHTML = '';
+    const p = document.createElement('div');
+    p.className = 'md-p';
+    p.textContent = streamAcc;
+    streamBodyEl.appendChild(p);
+    chat.scrollTop = chat.scrollHeight;
+    requestAnimationFrame(reportLayout);
+  }
+
+  function finishStream(finalText, isError) {
+    if (!streamBodyEl) {
+      appendMessage('Antigravity', finalText, isError);
+      return;
+    }
+    const msgDiv = streamBodyEl.parentElement;
+    if (isError && msgDiv) {
+      msgDiv.classList.add('error');
+      streamBodyEl.innerHTML = '';
+      const p = document.createElement('div');
+      p.className = 'md-p';
+      p.textContent = finalText;
+      streamBodyEl.appendChild(p);
+    } else {
+      renderMarkdown(streamBodyEl, finalText || streamAcc);
+    }
+    streamBodyEl = null;
+    streamAcc = '';
+    chat.scrollTop = chat.scrollHeight;
+    requestAnimationFrame(reportLayout);
+  }
+
+  function appendDivider(label) {
+    const div = document.createElement('div');
+    div.className = 'msg-divider';
+    div.textContent = label;
+    chat.appendChild(div);
+    chat.classList.add('visible');
+    chat.scrollTop = chat.scrollHeight;
+    requestAnimationFrame(reportLayout);
   }
 
   function setAttachment(dataUri, label) {
@@ -1125,8 +1498,16 @@ HTML = r'''<!DOCTYPE html>
     const head = document.createElement('span');
     head.className = 'msg-sender';
     head.textContent = sender;
-    const body = document.createElement('span');
-    body.textContent = text;
+    const body = document.createElement('div');
+    body.className = 'md-body';
+    if (sender === 'Você' || isError) {
+      const p = document.createElement('div');
+      p.className = 'md-p';
+      p.textContent = text;
+      body.appendChild(p);
+    } else {
+      renderMarkdown(body, text);
+    }
     div.appendChild(head);
     div.appendChild(body);
     chat.appendChild(div);
@@ -1136,6 +1517,10 @@ HTML = r'''<!DOCTYPE html>
   }
 
   function submitPrompt() {
+    if (isBusyUI) {
+      sendMsg({ action: 'cancel' });
+      return;
+    }
     const text = promptEl.value.trim();
     if (!text || promptEl.disabled) return;
     sendMsg({ action: 'submit', text });
@@ -1217,6 +1602,8 @@ HTML = r'''<!DOCTYPE html>
   bindDrag(document.getElementById('dragMeta'));
 
   function clearChat() {
+    streamBodyEl = null;
+    streamAcc = '';
     chat.innerHTML = '';
     chat.classList.remove('visible');
     requestAnimationFrame(reportLayout);
@@ -1242,6 +1629,10 @@ HTML = r'''<!DOCTYPE html>
     setBusy,
     setAttachment,
     appendMessage,
+    appendDivider,
+    startStream,
+    appendStreamDelta,
+    finishStream,
     clearChat,
     closePicker,
     setPaused,
@@ -1256,7 +1647,199 @@ HTML = r'''<!DOCTYPE html>
 </html>
 '''
 
-# --- Estado ---
+ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+EFFORT_SUFFIX_RE = re.compile(r'^(.*?)\s*\((Low|Medium|High|XHigh|Max)\)$', re.IGNORECASE)
+UUID_RE = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+UUID_LINE_RE = re.compile(r'^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+')
+USER_REQ_RE = re.compile(r'<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>')
+
+
+def parse_models_output(stdout_text):
+    grouped = {}
+    order = []
+    for raw_line in (stdout_text or '').splitlines():
+        line = ANSI_RE.sub('', raw_line).strip()
+        if '\t' not in line:
+            continue
+        mid, label = [p.strip() for p in line.split('\t', 1)]
+        if not mid or not label:
+            continue
+        m = EFFORT_SUFFIX_RE.match(label)
+        if m:
+            base_label = m.group(1).strip()
+            eff = m.group(2).lower()
+            if base_label not in grouped:
+                grouped[base_label] = {'id': mid, 'label': base_label, 'variants': {}}
+                order.append(base_label)
+            grouped[base_label]['variants'][eff] = mid
+            if eff == 'medium':
+                grouped[base_label]['id'] = mid
+        else:
+            if label not in grouped:
+                grouped[label] = {'id': mid, 'label': label, 'variants': {}}
+                order.append(label)
+    return [grouped[k] for k in order]
+
+
+def parse_conversations_output(stdout_text):
+    parsed = []
+    for raw_line in (stdout_text or '').splitlines():
+        line = ANSI_RE.sub('', raw_line).strip()
+        m = UUID_LINE_RE.match(line)
+        if not m:
+            continue
+        conv_id = m.group(1)
+        parts = re.split(r'\s{2,}', line, maxsplit=4)
+        status = parts[3].strip().lower() if len(parts) > 3 else 'idle'
+        title = parts[4].strip() if len(parts) > 4 else '(sem título)'
+        if title == '(untitled)':
+            title = f'Chat {conv_id[:8]}'
+        if len(title) > 28:
+            title = title[:27] + '…'
+        prefix = '● ' if status == 'active' else ''
+        parsed.append({'id': conv_id, 'label': f'{prefix}{title}', 'active': status == 'active'})
+    return parsed
+
+
+def parse_cli_json(stdout_text, stderr_text, returncode):
+    raw = (stdout_text or '').strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            for line in reversed(raw.splitlines()):
+                line = line.strip()
+                if line.startswith('{') and line.endswith('}'):
+                    try:
+                        parsed = json.loads(line)
+                        if isinstance(parsed, dict):
+                            return parsed
+                    except ValueError:
+                        pass
+    err_msg = (stderr_text or stdout_text or '').strip()[-400:]
+    if not err_msg:
+        err_msg = f'Falha ao consultar o Antigravity (código {returncode}).'
+    return {'error': err_msg}
+
+
+def parse_stream_event(line):
+    line = (line or '').strip()
+    if not line or not line.startswith('{'):
+        return None
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(ev, dict):
+        return None
+    kind = ev.get('event')
+    if kind == 'init':
+        return {'kind': 'init', 'conversation_id': ev.get('conversation_id') or ''}
+    if kind == 'step_update':
+        su = ev.get('step_update') or {}
+        if not isinstance(su, dict):
+            return None
+        return {
+            'kind': 'step',
+            'conversation_id': su.get('conversation_id') or '',
+            'step_type': str(su.get('step_type') or ''),
+            'state': str(su.get('state') or ''),
+            'text_delta': str(su.get('text_delta') or ''),
+        }
+    if kind == 'result':
+        res = ev.get('result') or {}
+        if isinstance(res, dict):
+            return {'kind': 'result', 'result': res}
+    return None
+
+
+def resolve_model_args(model_label, effort_val, catalog):
+    args = []
+    if model_label:
+        entry = next((m for m in catalog if m['label'] == model_label), None)
+        if entry:
+            variants = entry.get('variants') or {}
+            if effort_val and effort_val in variants:
+                args += ['--model', variants[effort_val]]
+                return args
+            args += ['--model', entry['id']]
+    if effort_val and effort_val in VALID_EFFORTS:
+        args += ['--effort', effort_val]
+    return args
+
+
+def extract_recent_transcript(conv_id, brain_root=None, limit=6, tail_bytes=524288):
+    if not conv_id or not UUID_RE.match(conv_id):
+        return []
+    base = Path(brain_root) if brain_root else (home / '.gemini/antigravity-cli/brain')
+    tfile = base / conv_id / '.system_generated/logs/transcript.jsonl'
+    if not tfile.exists():
+        return []
+    msgs = []
+    try:
+        size = tfile.stat().st_size
+        with open(tfile, 'rb') as fh:
+            if size > tail_bytes:
+                fh.seek(size - tail_bytes)
+                fh.readline()  # descarta primeira linha parcial
+            chunk = fh.read().decode('utf-8', errors='replace')
+        for line in chunk.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(item, dict):
+                continue
+            t = item.get('type')
+            content = str(item.get('content') or '').strip()
+            if not content:
+                continue
+            if t == 'USER_INPUT':
+                m = USER_REQ_RE.search(content)
+                clean = m.group(1).strip() if m else content
+                if clean and not clean.startswith('<SYSTEM_MESSAGE>'):
+                    msgs.append(('Você', clean[:600]))
+            elif t == 'PLANNER_RESPONSE':
+                msgs.append(('Antigravity', content[:900]))
+    except OSError:
+        return []
+    return msgs[-limit:]
+
+
+def apply_annotations_to_pil(pil_img, annotations):
+    if not annotations:
+        return pil_img
+    img = pil_img.convert('RGBA')
+    draw = ImageDraw.Draw(img)
+    w, h = img.size
+    color = (255, 77, 109, 255)
+    line_w = max(3, int(round(min(w, h) * 0.008)))
+    for anno in annotations:
+        if not isinstance(anno, dict):
+            continue
+        x1 = float(anno.get('x1', 0)) * w
+        y1 = float(anno.get('y1', 0)) * h
+        x2 = float(anno.get('x2', 0)) * w
+        y2 = float(anno.get('y2', 0)) * h
+        if anno.get('type') == 'rect':
+            draw.rectangle([min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)], outline=color, width=line_w)
+        else:
+            draw.line([(x1, y1), (x2, y2)], fill=color, width=line_w)
+            ang = math.atan2(y2 - y1, x2 - x1)
+            head = max(14.0, line_w * 4.5)
+            p1 = (x2, y2)
+            p2 = (x2 - head * math.cos(ang - math.pi / 6), y2 - head * math.sin(ang - math.pi / 6))
+            p3 = (x2 - head * math.cos(ang + math.pi / 6), y2 - head * math.sin(ang + math.pi / 6))
+            draw.polygon([p1, p2, p3], fill=color)
+    return img
+
+
+# --- Estado de runtime ---
 root = selected_proj['path']
 ref = ''
 cid = None
@@ -1289,33 +1872,34 @@ class _XRectangle(ctypes.Structure):
 _x11 = None
 _xext = None
 _xdpy = None
-try:
-    gi.require_version('GdkX11', '3.0')
-    from gi.repository import GdkX11  # noqa: F401
-    _x11 = ctypes.CDLL('libX11.so.6')
-    _xext = ctypes.CDLL('libXext.so.6')
-    _x11.XOpenDisplay.restype = ctypes.c_void_p
-    _x11.XFlush.argtypes = [ctypes.c_void_p]
-    _x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
-    _xext.XShapeQueryExtension.argtypes = [
-        ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
-    ]
-    _xext.XShapeQueryExtension.restype = ctypes.c_int
-    _xext.XShapeCombineRectangles.argtypes = [
-        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
-        ctypes.c_int, ctypes.c_int,
-        ctypes.POINTER(_XRectangle), ctypes.c_int,
-        ctypes.c_int, ctypes.c_int,
-    ]
-    _dpy = _x11.XOpenDisplay(None)
-    if _dpy:
-        _ev, _err = ctypes.c_int(0), ctypes.c_int(0)
-        if _xext.XShapeQueryExtension(_dpy, ctypes.byref(_ev), ctypes.byref(_err)):
-            _xdpy = _dpy
-        else:
-            _x11.XCloseDisplay(_dpy)
-except Exception:
-    _xdpy = None
+if not IMPORT_ONLY:
+    try:
+        gi.require_version('GdkX11', '3.0')
+        from gi.repository import GdkX11  # noqa: F401
+        _x11 = ctypes.CDLL('libX11.so.6')
+        _xext = ctypes.CDLL('libXext.so.6')
+        _x11.XOpenDisplay.restype = ctypes.c_void_p
+        _x11.XFlush.argtypes = [ctypes.c_void_p]
+        _x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        _xext.XShapeQueryExtension.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+        ]
+        _xext.XShapeQueryExtension.restype = ctypes.c_int
+        _xext.XShapeCombineRectangles.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int,
+            ctypes.POINTER(_XRectangle), ctypes.c_int,
+            ctypes.c_int, ctypes.c_int,
+        ]
+        _dpy = _x11.XOpenDisplay(None)
+        if _dpy:
+            _ev, _err = ctypes.c_int(0), ctypes.c_int(0)
+            if _xext.XShapeQueryExtension(_dpy, ctypes.byref(_ev), ctypes.byref(_err)):
+                _xdpy = _dpy
+            else:
+                _x11.XCloseDisplay(_dpy)
+    except Exception:
+        _xdpy = None
 
 OVERLAY_HTML = r'''<!DOCTYPE html>
 <html lang="pt-BR">
@@ -1395,6 +1979,48 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
     color: rgba(186, 200, 224, 0.72);
     font-weight: 400;
   }
+
+  /* Mini-barra de anotação (só aparece quando segurar Shift ao soltar a seleção) */
+  #annoBar {
+    position: fixed;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(22, 25, 42, 0.97), rgba(9, 11, 20, 0.99));
+    border: 1px solid rgba(165, 180, 252, 0.48);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      0 0 22px rgba(99, 102, 241, 0.36),
+      0 10px 26px rgba(0, 0, 0, 0.7);
+    z-index: 30;
+    font-size: 12px;
+    color: #e2e8f0;
+  }
+  #annoBar.visible { display: flex; }
+  .anno-btn {
+    border: 1px solid rgba(165, 180, 252, 0.34);
+    background: rgba(24, 30, 52, 0.95);
+    color: #e2e8f0;
+    border-radius: 999px;
+    padding: 4px 11px;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .anno-btn:hover { border-color: rgba(191, 219, 254, 0.75); color: #fff; }
+  .anno-btn.active {
+    background: rgba(239, 68, 68, 0.28);
+    border-color: rgba(248, 113, 113, 0.75);
+    color: #fecaca;
+  }
+  .anno-btn.primary {
+    background: linear-gradient(135deg, #60a5fa, #6366f1, #7c3aed);
+    border-color: rgba(224, 242, 254, 0.75);
+    color: #fff;
+  }
 </style>
 </head>
 <body>
@@ -1402,8 +2028,14 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
   <canvas id="cv"></canvas>
   <div id="hud">
     <img id="hudLogo" src="__LOGO_SRC__" alt="" />
-    <span>Arraste para selecionar a área</span>
-    <span class="muted">·  Esc ou botão direito cancela</span>
+    <span>Arraste para selecionar</span>
+    <span class="muted">·  Segure Shift para anotar  ·  Esc cancela</span>
+  </div>
+  <div id="annoBar">
+    <button type="button" class="anno-btn active" id="toolArrow">↗ Seta</button>
+    <button type="button" class="anno-btn" id="toolRect">▭ Destaque</button>
+    <button type="button" class="anno-btn" id="toolUndo">Desfazer</button>
+    <button type="button" class="anno-btn primary" id="toolDone">Anexar (Enter)</button>
   </div>
 
 <script>
@@ -1415,6 +2047,11 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
   const cv = document.getElementById('cv');
   const ctx = cv.getContext('2d', { alpha: true });
   const hudLogo = document.getElementById('hudLogo');
+  const annoBar = document.getElementById('annoBar');
+  const toolArrow = document.getElementById('toolArrow');
+  const toolRect = document.getElementById('toolRect');
+  const toolUndo = document.getElementById('toolUndo');
+  const toolDone = document.getElementById('toolDone');
 
   if (!hudLogo.getAttribute('src')) {
     hudLogo.style.display = 'none';
@@ -1425,11 +2062,17 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
   let vw = window.innerWidth;
   let vh = window.innerHeight;
   let dragging = false;
+  let annotating = false;
+  let drawingShape = false;
+  let tool = 'arrow';
   let finished = false;
   let hasMouse = false;
   let rafId = 0;
   let startX = 0, startY = 0;
   let curX = 0, curY = 0;
+  let cropBox = null;
+  let shapes = [];
+  let activeShape = null;
 
   function resizeCanvas() {
     vw = window.innerWidth;
@@ -1452,6 +2095,38 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
     ctx.closePath();
   }
 
+  function drawShape(s) {
+    ctx.save();
+    ctx.strokeStyle = '#ff4d6d';
+    ctx.fillStyle = '#ff4d6d';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(255, 77, 109, 0.72)';
+    ctx.shadowBlur = 8;
+    if (s.type === 'rect') {
+      const rx = Math.min(s.x1, s.x2);
+      const ry = Math.min(s.y1, s.y2);
+      const rw = Math.abs(s.x2 - s.x1);
+      const rh = Math.abs(s.y2 - s.y1);
+      ctx.strokeRect(rx, ry, rw, rh);
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(s.x1, s.y1);
+      ctx.lineTo(s.x2, s.y2);
+      ctx.stroke();
+      const ang = Math.atan2(s.y2 - s.y1, s.x2 - s.x1);
+      const head = 14;
+      ctx.beginPath();
+      ctx.moveTo(s.x2, s.y2);
+      ctx.lineTo(s.x2 - head * Math.cos(ang - Math.PI / 6), s.y2 - head * Math.sin(ang - Math.PI / 6));
+      ctx.lineTo(s.x2 - head * Math.cos(ang + Math.PI / 6), s.y2 - head * Math.sin(ang + Math.PI / 6));
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function draw() {
     rafId = 0;
     ctx.clearRect(0, 0, vw, vh);
@@ -1460,8 +2135,7 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
     ctx.fillStyle = 'rgba(6, 8, 16, 0.55)';
     ctx.fillRect(0, 0, vw, vh);
 
-    if (!dragging) {
-      // Guias finas de precisão seguindo o cursor antes de arrastar
+    if (!dragging && !annotating) {
       if (hasMouse) {
         ctx.save();
         ctx.strokeStyle = 'rgba(147, 197, 253, 0.24)';
@@ -1477,17 +2151,26 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
       return;
     }
 
-    const x = Math.min(startX, curX);
-    const y = Math.min(startY, curY);
-    const w = Math.abs(curX - startX);
-    const h = Math.abs(curY - startY);
+    const x = annotating ? cropBox.x : Math.min(startX, curX);
+    const y = annotating ? cropBox.y : Math.min(startY, curY);
+    const w = annotating ? cropBox.w : Math.abs(curX - startX);
+    const h = annotating ? cropBox.h : Math.abs(curY - startY);
 
     if (w < 2 || h < 2) return;
 
-    // Recorta buraco 100% nítido revelando a tela congelada
     ctx.clearRect(x, y, w, h);
 
-    // Borda neon com gradiente ciano -> azul -> violeta
+    // Desenha anotações dentro do recorte
+    if (annotating) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+      for (const s of shapes) drawShape(s);
+      if (activeShape) drawShape(activeShape);
+      ctx.restore();
+    }
+
     const grad = ctx.createLinearGradient(x, y, x + w, y + h);
     grad.addColorStop(0, '#bae6fd');
     grad.addColorStop(0.5, '#818cf8');
@@ -1501,7 +2184,6 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
     ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
     ctx.restore();
 
-    // Cantos luminosos 3D
     const cl = Math.min(14, w / 3, h / 3);
     ctx.save();
     ctx.strokeStyle = '#ffffff';
@@ -1510,18 +2192,13 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
     ctx.shadowColor = 'rgba(147, 197, 253, 0.95)';
     ctx.shadowBlur = 8;
     ctx.beginPath();
-    // TL
     ctx.moveTo(x, y + cl); ctx.lineTo(x, y); ctx.lineTo(x + cl, y);
-    // TR
     ctx.moveTo(x + w - cl, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + cl);
-    // BL
     ctx.moveTo(x, y + h - cl); ctx.lineTo(x, y + h); ctx.lineTo(x + cl, y + h);
-    // BR
     ctx.moveTo(x + w - cl, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - cl);
     ctx.stroke();
     ctx.restore();
 
-    // Badge 3D com dimensões em pixels reais (desenhado no canvas = zero reflow)
     const pxW = Math.round(w * (realW / Math.max(1, vw)));
     const pxH = Math.round(h * (realH / Math.max(1, vh)));
     const label = `${pxW} × ${pxH} px`;
@@ -1568,6 +2245,57 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
     post(payload);
   }
 
+  function commitCrop(box, annos) {
+    emitOnce({
+      action: 'crop',
+      x: box.x,
+      y: box.y,
+      w: box.w,
+      h: box.h,
+      vw,
+      vh,
+      annotations: (annos || []).map(s => ({
+        type: s.type,
+        x1: (s.x1 - box.x) / Math.max(1, box.w),
+        y1: (s.y1 - box.y) / Math.max(1, box.h),
+        x2: (s.x2 - box.x) / Math.max(1, box.w),
+        y2: (s.y2 - box.y) / Math.max(1, box.h),
+      })),
+    });
+  }
+
+  function enterAnnotate(box) {
+    annotating = true;
+    cropBox = box;
+    annoBar.classList.add('visible');
+    const barW = annoBar.offsetWidth || 340;
+    const barH = annoBar.offsetHeight || 40;
+    let ax = Math.max(10, Math.min(vw - barW - 10, box.x + (box.w - barW) / 2));
+    let ay = box.y + box.h + 12;
+    if (ay + barH > vh - 10) ay = Math.max(10, box.y - barH - 12);
+    annoBar.style.left = ax + 'px';
+    annoBar.style.top = ay + 'px';
+    scheduleDraw();
+  }
+
+  toolArrow.addEventListener('click', () => {
+    tool = 'arrow';
+    toolArrow.classList.add('active');
+    toolRect.classList.remove('active');
+  });
+  toolRect.addEventListener('click', () => {
+    tool = 'rect';
+    toolRect.classList.add('active');
+    toolArrow.classList.remove('active');
+  });
+  toolUndo.addEventListener('click', () => {
+    shapes.pop();
+    scheduleDraw();
+  });
+  toolDone.addEventListener('click', () => {
+    if (cropBox) commitCrop(cropBox, shapes);
+  });
+
   function resetSelection() {
     dragging = false;
     document.body.classList.remove('selecting');
@@ -1592,13 +2320,19 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
   window.addEventListener('resize', resizeCanvas);
 
   window.addEventListener('mousedown', (e) => {
-    if (finished) return;
+    if (finished || e.target.closest('#annoBar')) return;
     if (e.button === 2) {
       e.preventDefault();
       emitOnce({ action: 'cancel' });
       return;
     }
     if (e.button !== 0) return;
+    if (annotating) {
+      drawingShape = true;
+      activeShape = { type: e.ctrlKey ? 'rect' : tool, x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY };
+      scheduleDraw();
+      return;
+    }
     hasMouse = true;
     dragging = true;
     startX = curX = e.clientX;
@@ -1609,6 +2343,12 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
 
   window.addEventListener('mousemove', (e) => {
     if (finished) return;
+    if (annotating && drawingShape && activeShape) {
+      activeShape.x2 = e.clientX;
+      activeShape.y2 = e.clientY;
+      scheduleDraw();
+      return;
+    }
     hasMouse = true;
     curX = e.clientX;
     curY = e.clientY;
@@ -1616,14 +2356,24 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
   });
 
   window.addEventListener('mouseleave', () => {
-    if (!dragging && !finished) {
+    if (!dragging && !annotating && !finished) {
       hasMouse = false;
       scheduleDraw();
     }
   });
 
   window.addEventListener('mouseup', (e) => {
-    if (!dragging || finished || e.button !== 0) return;
+    if (finished || e.button !== 0) return;
+    if (annotating && drawingShape) {
+      drawingShape = false;
+      if (activeShape && Math.hypot(activeShape.x2 - activeShape.x1, activeShape.y2 - activeShape.y1) >= 8) {
+        shapes.push(activeShape);
+      }
+      activeShape = null;
+      scheduleDraw();
+      return;
+    }
+    if (!dragging) return;
     dragging = false;
     curX = e.clientX;
     curY = e.clientY;
@@ -1635,15 +2385,12 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
       resetSelection();
       return;
     }
-    emitOnce({
-      action: 'crop',
-      x,
-      y,
-      w,
-      h,
-      vw,
-      vh,
-    });
+    const box = { x, y, w, h };
+    if (e.shiftKey) {
+      enterAnnotate(box);
+    } else {
+      commitCrop(box, []);
+    }
   });
 
   window.addEventListener('blur', () => {
@@ -1661,6 +2408,13 @@ OVERLAY_HTML = r'''<!DOCTYPE html>
     if (e.key === 'Escape') {
       e.preventDefault();
       emitOnce({ action: 'cancel' });
+    } else if (annotating && e.key === 'Enter') {
+      e.preventDefault();
+      if (cropBox) commitCrop(cropBox, shapes);
+    } else if (annotating && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      shapes.pop();
+      scheduleDraw();
     }
   });
 </script>
@@ -1683,27 +2437,16 @@ def current_branch(proj_root):
         return '(sem git)'
 
 
-ref = current_branch(root)
+ref = current_branch(root) if not IMPORT_ONLY else ''
 
 # --- Janela GTK + WebKit2 transparente ---
-w = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
-w.set_title('Antigravity')
-w.set_decorated(False)
-w.set_keep_above(True)
-w.set_resizable(False)
-w.set_skip_taskbar_hint(False)
-
-screen = Gdk.Screen.get_default()
-visual = screen.get_rgba_visual()
-IS_COMPOSITED = bool(visual and screen.is_composited())
-USE_FIXED_STAGE = bool(IS_COMPOSITED and _xdpy)
-if IS_COMPOSITED:
-    w.set_visual(visual)
-    w.set_app_paintable(True)
-
-css = Gtk.CssProvider()
-css.load_from_data(b'window, window.background { background-color: transparent; }' if IS_COMPOSITED else b'window, window.background { background-color: #090b14; }')
-Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+w = None
+screen = None
+visual = None
+IS_COMPOSITED = False
+USE_FIXED_STAGE = False
+ucm = None
+webview = None
 
 
 def win_set_opacity(win, value):
@@ -1720,17 +2463,6 @@ def eval_js(wv, code):
     else:
         wv.run_javascript(code, None, None, None)
 
-ucm = WebKit2.UserContentManager()
-settings = WebKit2.Settings()
-settings.set_enable_developer_extras(False)
-settings.set_enable_javascript(True)
-settings.set_enable_smooth_scrolling(True)
-
-webview = WebKit2.WebView.new_with_user_content_manager(ucm)
-webview.set_settings(settings)
-webview.set_background_color(Gdk.RGBA(0, 0, 0, 0))
-webview.connect('context-menu', lambda *_a: True)
-
 
 def on_decide_policy(_wv, decision, decision_type):
     if decision_type == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
@@ -1744,8 +2476,38 @@ def on_decide_policy(_wv, decision, decision_type):
     return False
 
 
-webview.connect('decide-policy', on_decide_policy)
-w.add(webview)
+if not IMPORT_ONLY:
+    w = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+    w.set_title('Antigravity')
+    w.set_decorated(False)
+    w.set_keep_above(True)
+    w.set_resizable(False)
+    w.set_skip_taskbar_hint(False)
+
+    screen = Gdk.Screen.get_default()
+    visual = screen.get_rgba_visual()
+    IS_COMPOSITED = bool(visual and screen.is_composited())
+    USE_FIXED_STAGE = bool(IS_COMPOSITED and _xdpy)
+    if IS_COMPOSITED:
+        w.set_visual(visual)
+        w.set_app_paintable(True)
+
+    css = Gtk.CssProvider()
+    css.load_from_data(b'window, window.background { background-color: transparent; }' if IS_COMPOSITED else b'window, window.background { background-color: #090b14; }')
+    Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    ucm = WebKit2.UserContentManager()
+    settings = WebKit2.Settings()
+    settings.set_enable_developer_extras(False)
+    settings.set_enable_javascript(True)
+    settings.set_enable_smooth_scrolling(True)
+
+    webview = WebKit2.WebView.new_with_user_content_manager(ucm)
+    webview.set_settings(settings)
+    webview.set_background_color(Gdk.RGBA(0, 0, 0, 0))
+    webview.connect('context-menu', lambda *_a: True)
+    webview.connect('decide-policy', on_decide_policy)
+    w.add(webview)
 
 
 def get_target_workarea():
@@ -1834,15 +2596,8 @@ def call_js(fn_name, *args):
     eval_js(webview, f'window.agyAPI && window.agyAPI.{fn_name}({encoded});')
 
 
-ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
-EFFORT_SUFFIX_RE = re.compile(r'^(.*?)\s*\((Low|Medium|High|XHigh|Max)\)$', re.IGNORECASE)
-UUID_LINE_RE = re.compile(r'^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+')
-
-
 def fetch_models_async():
     def _worker():
-        grouped = {}
-        order = []
         try:
             r = subprocess.run(
                 [CLI_BIN, 'models'],
@@ -1853,30 +2608,9 @@ def fetch_models_async():
             )
             if r.returncode != 0:
                 return
-            for raw_line in (r.stdout or '').splitlines():
-                line = ANSI_RE.sub('', raw_line).strip()
-                if '\t' not in line:
-                    continue
-                mid, label = [p.strip() for p in line.split('\t', 1)]
-                if not mid or not label:
-                    continue
-                m = EFFORT_SUFFIX_RE.match(label)
-                if m:
-                    base_label = m.group(1).strip()
-                    eff = m.group(2).lower()
-                    if base_label not in grouped:
-                        grouped[base_label] = {'id': mid, 'label': base_label, 'variants': {}}
-                        order.append(base_label)
-                    grouped[base_label]['variants'][eff] = mid
-                    if eff == 'medium':
-                        grouped[base_label]['id'] = mid
-                else:
-                    if label not in grouped:
-                        grouped[label] = {'id': mid, 'label': label, 'variants': {}}
-                        order.append(label)
+            items = parse_models_output(r.stdout)
         except Exception:
             return
-        items = [grouped[k] for k in order]
         if not items:
             return
 
@@ -1897,7 +2631,6 @@ def fetch_models_async():
 
 def fetch_conversations_async():
     def _worker():
-        parsed = []
         try:
             r = subprocess.run(
                 [CLI_BIN, 'conversations', 'list', '--limit', '15'],
@@ -1908,21 +2641,7 @@ def fetch_conversations_async():
             )
             if r.returncode != 0:
                 return
-            for raw_line in (r.stdout or '').splitlines():
-                line = ANSI_RE.sub('', raw_line).strip()
-                m = UUID_LINE_RE.match(line)
-                if not m:
-                    continue
-                conv_id = m.group(1)
-                parts = re.split(r'\s{2,}', line, maxsplit=4)
-                status = parts[3].strip().lower() if len(parts) > 3 else 'idle'
-                title = parts[4].strip() if len(parts) > 4 else '(sem título)'
-                if title == '(untitled)':
-                    title = f'Chat {conv_id[:8]}'
-                if len(title) > 28:
-                    title = title[:27] + '…'
-                prefix = '● ' if status == 'active' else ''
-                parsed.append({'id': conv_id, 'label': f'{prefix}{title}', 'active': status == 'active'})
+            parsed = parse_conversations_output(r.stdout)
         except Exception:
             return
 
@@ -2161,10 +2880,32 @@ def open_themed_overlay(full_pixbuf):
                     cy = max(0, min(slice_h - 1, int(round(float(msg.get('y', 0)) * (slice_h / vh)))))
                     cw = max(1, min(slice_w - cx, int(round(float(msg.get('w', 1)) * (slice_w / vw)))))
                     ch = max(1, min(slice_h - cy, int(round(float(msg.get('h', 1)) * (slice_h / vh)))))
+                    annos = msg.get('annotations') or []
+
                     def _do_crop():
                         if not capturing:
                             return False
                         cropped = slice_pb.new_subpixbuf(cx, cy, cw, ch)
+                        if annos:
+                            try:
+                                mode = 'RGBA' if cropped.get_has_alpha() else 'RGB'
+                                pil_c = Image.frombytes(
+                                    mode,
+                                    (cropped.get_width(), cropped.get_height()),
+                                    cropped.get_pixels(),
+                                    'raw',
+                                    mode,
+                                    cropped.get_rowstride(),
+                                )
+                                pil_c = apply_annotations_to_pil(pil_c, annos)
+                                raw_buf = io.BytesIO()
+                                pil_c.save(raw_buf, format='PNG')
+                                loader = GdkPixbuf.PixbufLoader.new_with_type('png')
+                                loader.write(raw_buf.getvalue())
+                                loader.close()
+                                cropped = loader.get_pixbuf()
+                            except Exception:
+                                pass
                         close_overlays()
                         restore_main_widget()
                         set_attachment(cropped)
@@ -2396,30 +3137,6 @@ def capture_portal():
     GLib.timeout_add(90, launch)
 
 
-def parse_cli_json(stdout_text, stderr_text, returncode):
-    raw = (stdout_text or '').strip()
-    if raw:
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                return parsed
-        except ValueError:
-            # Tenta extrair a última linha JSON válida caso haja warnings antes
-            for line in reversed(raw.splitlines()):
-                line = line.strip()
-                if line.startswith('{') and line.endswith('}'):
-                    try:
-                        parsed = json.loads(line)
-                        if isinstance(parsed, dict):
-                            return parsed
-                    except ValueError:
-                        pass
-    err_msg = (stderr_text or stdout_text or '').strip()[-400:]
-    if not err_msg:
-        err_msg = f'Falha ao consultar o Antigravity (código {returncode}).'
-    return {'error': err_msg}
-
-
 def done(result, image_for_turn=None):
     global cid, busy, active_proc, cancel_requested
     busy = False
@@ -2434,32 +3151,28 @@ def done(result, image_for_turn=None):
         cid = new_cid.strip()
     call_js('setBusy', False, bool(cid))
     if result.get('response'):
-        call_js('appendMessage', 'Antigravity', str(result['response']), False)
+        call_js('finishStream', str(result['response']), False)
     else:
-        call_js('appendMessage', 'Antigravity', str(result.get('error', 'Sem resposta')), True)
+        call_js('finishStream', str(result.get('error', 'Sem resposta')), True)
     call_js('setNote', 'Enter continua a conversa  ·  Esc fecha')
     if cid and cid != prev_cid:
         fetch_conversations_async()
     return False
 
 
-def resolve_model_args(model_label, effort_val, catalog):
-    args = []
-    if model_label:
-        entry = next((m for m in catalog if m['label'] == model_label), None)
-        if entry:
-            variants = entry.get('variants') or {}
-            if effort_val and effort_val in variants:
-                args += ['--model', variants[effort_val]]
-                return args
-            args += ['--model', entry['id']]
-    if effort_val and effort_val in VALID_EFFORTS:
-        args += ['--effort', effort_val]
-    return args
-
-
 def run_agy_worker(cmd, cwd_path, image_for_turn):
     global active_proc
+    timed_out = False
+
+    def _on_timeout(p_ref):
+        nonlocal timed_out
+        if p_ref.poll() is None:
+            timed_out = True
+            try:
+                p_ref.kill()
+            except OSError:
+                pass
+
     try:
         proc = subprocess.Popen(
             cmd,
@@ -2467,19 +3180,67 @@ def run_agy_worker(cmd, cwd_path, image_for_turn):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            bufsize=1,
             stdin=subprocess.DEVNULL,
         )
         active_proc = proc
+        timer = threading.Timer(CLI_TIMEOUT, _on_timeout, args=(proc,))
+        timer.daemon = True
+        timer.start()
+
+        streamed_cid = ''
+        streamed_chunks = []
+        final_result = None
+        raw_lines = []
+        stderr_chunks = []
+
+        def _drain_stderr(stream):
+            try:
+                if stream:
+                    stderr_chunks.append(stream.read())
+            except Exception:
+                pass
+
+        err_thread = threading.Thread(target=_drain_stderr, args=(proc.stderr,), daemon=True)
+        err_thread.start()
         try:
-            stdout_text, stderr_text = proc.communicate(timeout=CLI_TIMEOUT)
-            if cancel_requested or proc.returncode in (-signal.SIGTERM, -signal.SIGKILL, 128 + signal.SIGTERM, 128 + signal.SIGKILL):
-                result = {'error': 'Solicitação cancelada pelo usuário.'}
-            else:
-                result = parse_cli_json(stdout_text, stderr_text, proc.returncode)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
+            for line in proc.stdout:
+                raw_lines.append(line)
+                ev = parse_stream_event(line)
+                if not ev:
+                    continue
+                if ev.get('conversation_id'):
+                    streamed_cid = ev['conversation_id']
+                if ev['kind'] == 'step':
+                    delta = ev.get('text_delta') or ''
+                    if delta:
+                        streamed_chunks.append(delta)
+                        GLib.idle_add(lambda d=delta: (call_js('appendStreamDelta', d), False)[1])
+                    elif ev.get('step_type') and ev.get('step_type') != 'user_input':
+                        st = ev['step_type'].replace('_', ' ')
+                        GLib.idle_add(lambda s=st: (call_js('setNote', f'Antigravity: {s}…  (Esc para)'), False)[1])
+                elif ev['kind'] == 'result':
+                    final_result = ev['result']
+            proc.wait()
+            err_thread.join(timeout=2)
+            stderr_text = ''.join(stderr_chunks)
+        finally:
+            timer.cancel()
+
+        if timed_out:
             result = {'error': 'Tempo limite excedido ao aguardar o Antigravity.'}
+        elif cancel_requested or proc.returncode in (-signal.SIGTERM, -signal.SIGKILL, 128 + signal.SIGTERM, 128 + signal.SIGKILL):
+            result = {'error': 'Solicitação cancelada pelo usuário.'}
+        elif isinstance(final_result, dict):
+            result = dict(final_result)
+            if not result.get('conversation_id') and streamed_cid:
+                result['conversation_id'] = streamed_cid
+            if not result.get('response') and streamed_chunks:
+                result['response'] = ''.join(streamed_chunks)
+        elif streamed_chunks:
+            result = {'conversation_id': streamed_cid, 'response': ''.join(streamed_chunks)}
+        else:
+            result = parse_cli_json(''.join(raw_lines), stderr_text, proc.returncode)
     except FileNotFoundError:
         result = {'error': f'CLI "{CLI_BIN}" não encontrado. Configure "cli_path" em ~/.config/antigravity-bar/config.json.'}
     except Exception as exc:
@@ -2507,7 +3268,7 @@ def handle_submit(text):
     clear_attachment(delete_file=False)
 
     # Snapshot imutável na main thread (elimina race condition com worker threads)
-    cmd = [CLI_BIN, '--output-format', 'json']
+    cmd = [CLI_BIN, '--output-format', 'stream-json']
     cmd += resolve_model_args(selected_model, selected_effort, list(models_catalog))
     if cid:
         cmd += ['--conversation', cid]
@@ -2526,7 +3287,8 @@ def handle_submit(text):
     call_js('clearInput')
     call_js('setBusy', True, True)
     call_js('appendMessage', 'Você', text + ('  [imagem]' if image_for_turn else ''), False)
-    call_js('setNote', f'Trabalhando em {root.name}…  (Esc cancela)')
+    call_js('startStream')
+    call_js('setNote', f'Trabalhando em {root.name}…  (Esc para)')
     threading.Thread(target=run_agy_worker, args=(cmd, cwd_path, image_for_turn), daemon=True).start()
 
 
@@ -2600,16 +3362,31 @@ def on_js_message(_ucm, js_result):
             save_state(str(root), selected_model, selected_effort)
     elif action == 'conversation' and not busy:
         new_cid = str(msg.get('id') or '').strip()
-        if new_cid != (cid or ''):
-            call_js('clearChat')
+        changed = new_cid != (cid or '')
+        if not changed:
+            return
+        call_js('clearChat')
         cid = new_cid or None
         call_js('setBusy', False, bool(cid))
         if cid:
             item = next((c for c in conversations_catalog if c['id'] == cid), None)
             label = item['label'].lstrip('● ') if item else cid[:8]
             call_js('setNote', f'Conectado ao chat: {label}')
+            recent = extract_recent_transcript(cid, limit=6)
+            if recent:
+                call_js('appendDivider', f'Últimas mensagens · {label}')
+                for sender, body in recent:
+                    call_js('appendMessage', sender, body, False)
         else:
             call_js('setNote', 'Novo chat · Ctrl+V imagem')
+    elif action == 'copy':
+        txt = str(msg.get('text') or '')
+        if txt:
+            cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            cb.set_text(txt, -1)
+            cb.store()
+    elif action == 'cancel':
+        cancel_active_request()
     elif action == 'model' and not busy:
         selected_model = str(msg.get('id') or '').strip()
         save_state(str(root), selected_model, selected_effort)
@@ -2637,10 +3414,6 @@ def on_js_message(_ucm, js_result):
             w.begin_move_drag(1, int(px), int(py), Gtk.get_current_event_time())
 
 
-ucm.connect('script-message-received::agy', on_js_message)
-ucm.register_script_message_handler('agy')
-
-
 def on_key(_widget, event):
     if event.keyval == Gdk.KEY_Escape:
         if picker_open:
@@ -2659,13 +3432,6 @@ def on_map_event(_widget, _event):
     if last_hit_rect:
         apply_input_rect(*last_hit_rect)
     return False
-
-
-w.connect('delete-event', close_widget)
-w.connect('key-press-event', on_key)
-w.connect('map-event', on_map_event)
-w.connect('focus-in-event', lambda *_a: (call_js('setPaused', False), False)[1])
-w.connect('focus-out-event', lambda *_a: (call_js('setPaused', True), False)[1])
 
 
 def focus():
@@ -2698,29 +3464,39 @@ def add_unix_signal(sig, cb):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, cb)
 
 
-add_unix_signal(signal.SIGUSR1, focus)
-add_unix_signal(signal.SIGTERM, on_terminate)
-add_unix_signal(signal.SIGINT, on_terminate)
+if not IMPORT_ONLY:
+    ucm.connect('script-message-received::agy', on_js_message)
+    ucm.register_script_message_handler('agy')
 
-lock.seek(0)
-lock.truncate()
-lock.write(str(os.getpid()))
-lock.flush()
+    w.connect('delete-event', close_widget)
+    w.connect('key-press-event', on_key)
+    w.connect('map-event', on_map_event)
+    w.connect('focus-in-event', lambda *_a: (call_js('setPaused', False), False)[1])
+    w.connect('focus-out-event', lambda *_a: (call_js('setPaused', True), False)[1])
 
-webview.load_html(HTML, None)
-position_window(current_win_h)
-w.show_all()
-w.present()
-GLib.timeout_add(120, lambda: (position_window(current_win_h), False)[1])
+    add_unix_signal(signal.SIGUSR1, focus)
+    add_unix_signal(signal.SIGTERM, on_terminate)
+    add_unix_signal(signal.SIGINT, on_terminate)
 
-try:
-    Gtk.main()
-finally:
-    cancel_portal_sub()
-    close_overlays()
-    if _xdpy and _x11:
-        try:
-            _x11.XCloseDisplay(_xdpy)
-        except Exception:
-            pass
-    tmp.cleanup()
+    lock.seek(0)
+    lock.truncate()
+    lock.write(str(os.getpid()))
+    lock.flush()
+
+    webview.load_html(HTML, None)
+    position_window(current_win_h)
+    w.show_all()
+    w.present()
+    GLib.timeout_add(120, lambda: (position_window(current_win_h), False)[1])
+
+    try:
+        Gtk.main()
+    finally:
+        cancel_portal_sub()
+        close_overlays()
+        if _xdpy and _x11:
+            try:
+                _x11.XCloseDisplay(_xdpy)
+            except Exception:
+                pass
+        tmp.cleanup()
