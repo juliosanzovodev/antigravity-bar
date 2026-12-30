@@ -20,5 +20,11 @@ jobs:
         run: |
           python3 -m py_compile antigravity-bar
           bash -n install.sh
+          bash -n packaging/build-deb.sh
       - name: Executar testes unitários
         run: python3 -m unittest discover -s tests -v
+      - name: Validar empacotamento .deb
+        run: |
+          ./packaging/build-deb.sh 1.0.0-ci
+          dpkg-deb --info dist/antigravity-bar_1.0.0-ci_all.deb
+          dpkg-deb --contents dist/antigravity-bar_1.0.0-ci_all.deb

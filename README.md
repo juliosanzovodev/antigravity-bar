@@ -102,6 +102,7 @@ Edite `~/.config/antigravity-bar/config.json` para cadastrar os seus projetos:
 ```json
 {
   "cli_path": "~/.gemini/bin/agy",
+  "theme": "neon-blue",
   "bottom_margin": 18,
   "timeout_seconds": 300,
   "projects": [
@@ -118,6 +119,7 @@ Edite `~/.config/antigravity-bar/config.json` para cadastrar os seus projetos:
 ```
 
 - **`cli_path`**: caminho do binário `agy` (se vazio, resolve automaticamente via `PATH` ou `~/.gemini/bin/agy`).
+- **`theme`**: preset de cores do Neon Glow (`neon-blue`, `emerald`, `amber`, `rose` ou `mono`). Também pode ser trocado em tempo real pelo botão `✦` no rodapé.
 - **`bottom_margin`**: distância em pixels da base da área útil do monitor.
 - **`timeout_seconds`**: tempo máximo de espera por resposta do CLI (padrão: `300`).
 - **`projects`**: lista de diretórios exibidos no seletor da barra (se omitida, usa o diretório atual). O último projeto usado é lembrado automaticamente.
@@ -131,6 +133,7 @@ Edite `~/.config/antigravity-bar/config.json` para cadastrar os seus projetos:
 | Anotar captura (setas e destaques) | Segure `Shift` ao soltar a seleção (`Ctrl` alterna retângulo, `Ctrl+Z` desfaz, `Enter` anexa) |
 | Colar imagem da área de transferência | `Ctrl + V` (quando há imagem copiada; texto cola normalmente) |
 | Filtrar projetos, chats ou modelos | Abra a pílula, digite para filtrar, use `↑`/`↓` e `Enter` |
+| Trocar tema Neon Glow | Clique no ícone `✦` no rodapé (ou defina `theme` no `config.json`) |
 | Parar resposta em andamento | Clique no botão vermelho `■` ou pressione `Esc` |
 | Cancelar captura | `Esc` ou botão direito do mouse |
 | Mover o widget | Clique e arraste pela área da logo ou pelo rodapé |
@@ -145,6 +148,17 @@ Edite `~/.config/antigravity-bar/config.json` para cadastrar os seus projetos:
 | Interface principal (WebKit2 + CSS) | Visual Dark Glass + Neon Glow 3D com bordas animadas, seletor de projeto, prévia de anexos e histórico de mensagens |
 | Overlay de captura (WebKit2 + Canvas 2D) | Uma janela fullscreen por monitor, guias de precisão, seleção acelerada em `<canvas>` e recorte lossless a partir do `GdkPixbuf` original |
 | Portal XDG (`org.freedesktop.portal.Screenshot`) | Captura silenciosa (`interactive=False`) com limpeza imediata do PNG temporário e fallback automático para o seletor interativo do sistema |
+
+## Empacotamento `.deb`
+
+Para gerar e instalar um pacote Debian/Ubuntu localmente:
+
+```bash
+./packaging/build-deb.sh 1.0.0
+sudo apt install ./dist/antigravity-bar_1.0.0_all.deb
+```
+
+O pacote instala `/usr/bin/antigravity-bar`, o atalho `.desktop` no menu de aplicativos e o arquivo de exemplo em `/usr/share/antigravity-bar/config.example.json`.
 
 ## Testes
 
@@ -162,8 +176,8 @@ python3 -m unittest discover -s tests -v
 - [x] **Chat contínuo, streaming e Markdown:** `--output-format stream-json`, botão Parar (`■`), blocos de código com Copiar e prévia do histórico recente ao conectar em chats existentes.
 - [x] **Seletor de Modelo e Effort:** carregamento assíncrono de `agy models` e escolha de nível de raciocínio (`--effort`).
 - [x] **Compatibilidade multi-Linux e CI:** zero deprecation warnings, suporte a ambientes sem compositor, fallback de captura fora do GNOME e testes no GitHub Actions.
-- [ ] **Temas configuráveis:** presets de cor do neon glow diretamente pelo `config.json`.
-- [ ] **Empacotamento:** suporte opcional a `.deb` / AppImage.
+- [x] **Temas configuráveis:** 5 presets de cor do Neon Glow (`neon-blue`, `emerald`, `amber`, `rose`, `mono`) via `config.json` e seletor `✦` na barra.
+- [x] **Empacotamento `.deb`:** script `packaging/build-deb.sh` validado em CI com entrada `.desktop` e dependências declaradas.
 
 ## Acompanhe o desenvolvimento
 
