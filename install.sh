@@ -8,6 +8,7 @@ TARGET_BIN="${BIN_DIR}/antigravity-bar"
 CFG_FILE="${CFG_DIR}/config.json"
 
 mkdir -p "${BIN_DIR}" "${CFG_DIR}"
+chmod 0700 "${CFG_DIR}"
 install -m 0700 "${SCRIPT_DIR}/antigravity-bar" "${TARGET_BIN}"
 
 if [ ! -f "${CFG_FILE}" ]; then
