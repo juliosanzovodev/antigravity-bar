@@ -31,7 +31,7 @@ flowchart LR
     C -->|Somente texto| F[Prompt direto]
     D --> G[Recorte PNG lossless<br/>0600 em XDG_RUNTIME_DIR]
     E --> G
-    G --> H[Antigravity CLI<br/>--output-format json]
+    G --> H[Antigravity CLI<br/>--output-format stream-json]
     F --> H
     H --> I[Resposta em bolhas<br/>expansível acima da barra]
 ```
