@@ -648,53 +648,109 @@ HTML = r'''<!DOCTYPE html>
     flex-shrink: 0;
   }
 
-  .pill-select {
-    appearance: none;
-    -webkit-appearance: none;
+  .pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     background: linear-gradient(180deg, rgba(30, 35, 56, 0.96) 0%, rgba(14, 17, 30, 0.98) 100%);
     color: #eef4ff;
     border: 1px solid rgba(165, 180, 252, 0.30);
     border-radius: 999px;
-    padding: 4px 24px 4px 11px;
+    padding: 4px 11px;
     font-family: inherit;
     font-size: 11.5px;
     font-weight: 600;
     letter-spacing: 0.01em;
     cursor: pointer;
     outline: none;
-    max-width: 175px;
-    text-overflow: ellipsis;
+    max-width: 180px;
     box-shadow:
       inset 0 1px 0.5px rgba(255, 255, 255, 0.22),
       inset 0 -2px 5px rgba(0, 0, 0, 0.58),
       0 3px 8px rgba(0, 0, 0, 0.48);
     transition: border-color 0.18s ease, box-shadow 0.18s ease;
   }
-  .pill-select:hover:not(:disabled) {
-    border-color: rgba(191, 219, 254, 0.62);
+  .pill-btn:hover:not(:disabled),
+  .pill-btn.open {
+    border-color: rgba(191, 219, 254, 0.68);
     box-shadow:
       inset 0 1px 0.5px rgba(255, 255, 255, 0.28),
-      0 0 12px rgba(99, 102, 241, 0.28);
+      0 0 12px rgba(99, 102, 241, 0.32);
   }
-  .pill-select:disabled { opacity: 0.55; cursor: default; }
-  .pill-select option {
-    background: #101322;
-    color: #f1f5f9;
-  }
-  .pill-select.connected {
-    border-color: rgba(103, 232, 249, 0.58);
+  .pill-btn:disabled { opacity: 0.55; cursor: default; }
+  .pill-btn.connected {
+    border-color: rgba(103, 232, 249, 0.62);
     color: #cffafe;
     box-shadow:
       inset 0 1px 0.5px rgba(255, 255, 255, 0.22),
-      0 0 12px rgba(34, 211, 238, 0.24);
+      0 0 12px rgba(34, 211, 238, 0.26);
   }
-
-  .select-caret {
-    position: absolute;
-    right: 9px;
-    pointer-events: none;
+  .pill-btn-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pill-caret {
     color: #94a3b8;
     font-size: 9.5px;
+    flex-shrink: 0;
+  }
+
+  /* Painel de seleção Dark Glass 3D (substitui <select> nativo com 0 bugs em GTK/Wayland) */
+  .picker-panel {
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 210px;
+    overflow-y: auto;
+    padding: 8px;
+    border-radius: 18px;
+    background: linear-gradient(180deg, rgba(16, 20, 36, 0.98), rgba(9, 11, 21, 0.99));
+    border: 1px solid rgba(165, 180, 252, 0.36);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      0 10px 26px rgba(0, 0, 0, 0.65);
+  }
+  .picker-panel.visible { display: flex; }
+  .picker-panel::-webkit-scrollbar { width: 6px; }
+  .picker-panel::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.30);
+    border-radius: 99px;
+  }
+  .picker-title {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: rgba(165, 180, 252, 0.78);
+    padding: 2px 8px 4px 8px;
+  }
+  .picker-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    padding: 7px 11px;
+    color: #dbe6f7;
+    font-family: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease;
+  }
+  .picker-item:hover {
+    background: rgba(99, 102, 241, 0.18);
+    border-color: rgba(147, 197, 253, 0.28);
+    color: #ffffff;
+  }
+  .picker-item.active {
+    background: linear-gradient(135deg, rgba(79, 110, 247, 0.30), rgba(124, 58, 237, 0.24));
+    border-color: rgba(147, 197, 253, 0.45);
+    color: #ffffff;
+    font-weight: 600;
   }
 
   .branch {
@@ -745,6 +801,8 @@ HTML = r'''<!DOCTYPE html>
       <div class="shell" id="shell">
         <div class="chat-box" id="chat"></div>
 
+        <div class="picker-panel" id="pickerPanel"></div>
+
         <div class="attach-bar" id="attachBar">
           <img class="attach-thumb" id="attachThumb" alt="Captura" />
           <span class="attach-info" id="attachInfo">Imagem anexada</span>
@@ -776,32 +834,17 @@ HTML = r'''<!DOCTYPE html>
 
         <div class="meta-row" id="dragMeta">
           <div class="pill-select-wrap" title="Projeto de destino">
-            <select id="project" class="pill-select"></select>
-            <span class="select-caret">⌄</span>
+            <button type="button" id="projectBtn" class="pill-btn"><span class="pill-btn-text" id="projectLbl">Projeto</span><span class="pill-caret">⌄</span></button>
           </div>
           <span class="branch" id="branch">git · ...</span>
           <div class="pill-select-wrap" title="Conectar a um chat existente para usar seu contexto">
-            <select id="chatSelect" class="pill-select">
-              <option value="">+ Novo chat</option>
-            </select>
-            <span class="select-caret">⌄</span>
+            <button type="button" id="chatBtn" class="pill-btn"><span class="pill-btn-text" id="chatLbl">+ Novo chat</span><span class="pill-caret">⌄</span></button>
           </div>
           <div class="pill-select-wrap" title="Modelo do Antigravity">
-            <select id="modelSelect" class="pill-select">
-              <option value="">Modelo: Auto</option>
-            </select>
-            <span class="select-caret">⌄</span>
+            <button type="button" id="modelBtn" class="pill-btn"><span class="pill-btn-text" id="modelLbl">Modelo: Auto</span><span class="pill-caret">⌄</span></button>
           </div>
           <div class="pill-select-wrap" title="Nível de raciocínio (effort)">
-            <select id="effortSelect" class="pill-select">
-              <option value="">Effort: Auto</option>
-              <option value="low">Effort: Low</option>
-              <option value="medium">Effort: Medium</option>
-              <option value="high">Effort: High</option>
-              <option value="xhigh">Effort: XHigh</option>
-              <option value="max">Effort: Max</option>
-            </select>
-            <span class="select-caret">⌄</span>
+            <button type="button" id="effortBtn" class="pill-btn"><span class="pill-btn-text" id="effortLbl">Effort: Auto</span><span class="pill-caret">⌄</span></button>
           </div>
           <span class="spacer"></span>
           <span class="note" id="note">Ctrl+V imagem · Esc fecha</span>
@@ -825,14 +868,99 @@ HTML = r'''<!DOCTYPE html>
   const promptEl = document.getElementById('prompt');
   const camBtn = document.getElementById('camBtn');
   const sendBtn = document.getElementById('sendBtn');
-  const projectEl = document.getElementById('project');
-  const chatSelectEl = document.getElementById('chatSelect');
-  const modelSelectEl = document.getElementById('modelSelect');
-  const effortSelectEl = document.getElementById('effortSelect');
+  const projectBtn = document.getElementById('projectBtn');
+  const projectLbl = document.getElementById('projectLbl');
+  const chatBtn = document.getElementById('chatBtn');
+  const chatLbl = document.getElementById('chatLbl');
+  const modelBtn = document.getElementById('modelBtn');
+  const modelLbl = document.getElementById('modelLbl');
+  const effortBtn = document.getElementById('effortBtn');
+  const effortLbl = document.getElementById('effortLbl');
+  const pickerPanel = document.getElementById('pickerPanel');
   const branchEl = document.getElementById('branch');
   const noteEl = document.getElementById('note');
   const closeBtn = document.getElementById('closeBtn');
   const brandLogo = document.getElementById('brandLogo');
+
+  const EFFORT_OPTIONS = [
+    { id: '', label: 'Effort: Auto' },
+    { id: 'low', label: 'Effort: Low' },
+    { id: 'medium', label: 'Effort: Medium' },
+    { id: 'high', label: 'Effort: High' },
+    { id: 'xhigh', label: 'Effort: XHigh' },
+    { id: 'max', label: 'Effort: Max' },
+  ];
+
+  const uiState = {
+    projects: [],
+    selectedProject: '',
+    conversations: [{ id: '', label: '+ Novo chat' }],
+    selectedChat: '',
+    models: [{ id: '', label: 'Modelo: Auto' }],
+    selectedModel: '',
+    selectedEffort: '',
+    openPicker: null,
+  };
+
+  function closePicker() {
+    uiState.openPicker = null;
+    pickerPanel.classList.remove('visible');
+    pickerPanel.innerHTML = '';
+    [projectBtn, chatBtn, modelBtn, effortBtn].forEach(b => b.classList.remove('open'));
+    requestAnimationFrame(reportSize);
+  }
+
+  function openPicker(kind, title, items, currentId, onPick) {
+    if (uiState.openPicker === kind) {
+      closePicker();
+      return;
+    }
+    closePicker();
+    uiState.openPicker = kind;
+    const btnMap = { project: projectBtn, chat: chatBtn, model: modelBtn, effort: effortBtn };
+    if (btnMap[kind]) btnMap[kind].classList.add('open');
+
+    const head = document.createElement('div');
+    head.className = 'picker-title';
+    head.textContent = title;
+    pickerPanel.appendChild(head);
+
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'picker-item' + (item.id === currentId ? ' active' : '');
+      const span = document.createElement('span');
+      span.textContent = item.label;
+      btn.appendChild(span);
+      if (item.id === currentId) {
+        const check = document.createElement('span');
+        check.textContent = '✓';
+        btn.appendChild(check);
+      }
+      btn.addEventListener('click', () => {
+        closePicker();
+        onPick(item);
+      });
+      pickerPanel.appendChild(btn);
+    }
+    pickerPanel.classList.add('visible');
+    requestAnimationFrame(reportSize);
+  }
+
+  function syncLabels() {
+    const p = uiState.projects.find(x => x.id === uiState.selectedProject) || uiState.projects[0];
+    projectLbl.textContent = p ? p.label : 'Projeto';
+
+    const c = uiState.conversations.find(x => x.id === uiState.selectedChat);
+    chatLbl.textContent = c ? c.label : '+ Novo chat';
+    chatBtn.classList.toggle('connected', !!uiState.selectedChat);
+
+    const m = uiState.models.find(x => x.id === uiState.selectedModel);
+    modelLbl.textContent = m ? m.label : 'Modelo: Auto';
+
+    const e = EFFORT_OPTIONS.find(x => x.id === uiState.selectedEffort) || EFFORT_OPTIONS[0];
+    effortLbl.textContent = e.label;
+  }
 
   let lastReportedHeight = 0;
   function reportSize() {
@@ -854,17 +982,10 @@ HTML = r'''<!DOCTYPE html>
     } else {
       brandLogo.style.display = 'none';
     }
-    projectEl.innerHTML = '';
-    for (const p of cfg.projects) {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.label;
-      projectEl.appendChild(opt);
-    }
-    projectEl.value = cfg.selected;
-    if (cfg.effort) {
-      effortSelectEl.value = cfg.effort;
-    }
+    uiState.projects = cfg.projects || [];
+    uiState.selectedProject = cfg.selected || (uiState.projects[0] ? uiState.projects[0].id : '');
+    uiState.selectedEffort = cfg.effort || '';
+    syncLabels();
     branchEl.textContent = 'git · ' + cfg.branch;
     branchEl.title = cfg.tooltip || cfg.branch;
     promptEl.focus();
@@ -872,41 +993,15 @@ HTML = r'''<!DOCTYPE html>
   }
 
   function setModels(items, selectedId) {
-    modelSelectEl.innerHTML = '';
-    const autoOpt = document.createElement('option');
-    autoOpt.value = '';
-    autoOpt.textContent = 'Modelo: Auto';
-    modelSelectEl.appendChild(autoOpt);
-    for (const m of items) {
-      const opt = document.createElement('option');
-      opt.value = m.id;
-      opt.textContent = m.label;
-      modelSelectEl.appendChild(opt);
-    }
-    if (selectedId && Array.from(modelSelectEl.options).some(o => o.value === selectedId)) {
-      modelSelectEl.value = selectedId;
-    }
+    uiState.models = [{ id: '', label: 'Modelo: Auto' }, ...(items || [])];
+    uiState.selectedModel = selectedId || '';
+    syncLabels();
   }
 
   function setConversations(items, activeCid) {
-    chatSelectEl.innerHTML = '';
-    const newOpt = document.createElement('option');
-    newOpt.value = '';
-    newOpt.textContent = '+ Novo chat';
-    chatSelectEl.appendChild(newOpt);
-    for (const c of items) {
-      const opt = document.createElement('option');
-      opt.value = c.id;
-      opt.textContent = c.label;
-      chatSelectEl.appendChild(opt);
-    }
-    if (activeCid && Array.from(chatSelectEl.options).some(o => o.value === activeCid)) {
-      chatSelectEl.value = activeCid;
-      chatSelectEl.classList.add('connected');
-    } else {
-      chatSelectEl.value = '';
-      chatSelectEl.classList.remove('connected');
-    }
+    uiState.conversations = [{ id: '', label: '+ Novo chat' }, ...(items || [])];
+    uiState.selectedChat = activeCid || '';
+    syncLabels();
   }
 
   function setBranch(branch, tooltip) {
@@ -919,13 +1014,14 @@ HTML = r'''<!DOCTYPE html>
   }
 
   function setBusy(isBusy, lockProject) {
+    if (isBusy) closePicker();
     promptEl.disabled = isBusy;
     camBtn.disabled = isBusy;
     sendBtn.disabled = isBusy;
-    projectEl.disabled = isBusy || !!lockProject;
-    chatSelectEl.disabled = isBusy;
-    modelSelectEl.disabled = isBusy;
-    effortSelectEl.disabled = isBusy;
+    projectBtn.disabled = isBusy || !!lockProject;
+    chatBtn.disabled = isBusy;
+    modelBtn.disabled = isBusy;
+    effortBtn.disabled = isBusy;
     if (!isBusy) {
       promptEl.focus();
     }
@@ -976,13 +1072,47 @@ HTML = r'''<!DOCTYPE html>
   camBtn.addEventListener('click', () => sendMsg({ action: 'capture' }));
   attachRemove.addEventListener('click', () => sendMsg({ action: 'remove_attach' }));
   closeBtn.addEventListener('click', () => sendMsg({ action: 'close' }));
-  projectEl.addEventListener('change', () => sendMsg({ action: 'project', id: projectEl.value }));
-  chatSelectEl.addEventListener('change', () => {
-    chatSelectEl.classList.toggle('connected', !!chatSelectEl.value);
-    sendMsg({ action: 'conversation', id: chatSelectEl.value });
+  projectBtn.addEventListener('click', () => {
+    if (projectBtn.disabled) return;
+    openPicker('project', 'Selecionar projeto', uiState.projects, uiState.selectedProject, (item) => {
+      uiState.selectedProject = item.id;
+      syncLabels();
+      sendMsg({ action: 'project', id: item.id });
+    });
   });
-  modelSelectEl.addEventListener('change', () => sendMsg({ action: 'model', id: modelSelectEl.value }));
-  effortSelectEl.addEventListener('change', () => sendMsg({ action: 'effort', value: effortSelectEl.value }));
+
+  chatBtn.addEventListener('click', () => {
+    if (chatBtn.disabled) return;
+    openPicker('chat', 'Conectar a um chat', uiState.conversations, uiState.selectedChat, (item) => {
+      uiState.selectedChat = item.id;
+      syncLabels();
+      sendMsg({ action: 'conversation', id: item.id });
+    });
+  });
+
+  modelBtn.addEventListener('click', () => {
+    if (modelBtn.disabled) return;
+    openPicker('model', 'Selecionar modelo', uiState.models, uiState.selectedModel, (item) => {
+      uiState.selectedModel = item.id;
+      syncLabels();
+      sendMsg({ action: 'model', id: item.id });
+    });
+  });
+
+  effortBtn.addEventListener('click', () => {
+    if (effortBtn.disabled) return;
+    openPicker('effort', 'Nível de raciocínio (Effort)', EFFORT_OPTIONS, uiState.selectedEffort, (item) => {
+      uiState.selectedEffort = item.id;
+      syncLabels();
+      sendMsg({ action: 'effort', value: item.id });
+    });
+  });
+
+  document.addEventListener('mousedown', (e) => {
+    if (uiState.openPicker && !e.target.closest('#pickerPanel, .pill-btn')) {
+      closePicker();
+    }
+  });
 
   // Arraste somente após mover >= 4px com botão esquerdo pressionado
   function bindDrag(el) {
