@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/juliosanzovodev/antigravity-bar/raw/main/docs/demo-4k.mp4"><strong>▶ Baixar / assistir à demonstração em 4K (3840×2160)</strong></a>
+  <a href="https://github.com/juliosanzovodev/antigravity-bar/raw/main/docs/demo-4k.mp4"><strong>▶ Baixar / assistir à demonstração em alta definição (MP4)</strong></a>
 </p>
 
 **Antigravity Bar** é um widget flutuante de desktop em estilo **Dark Glass + Neon Glow 3D** para acionar o [Antigravity CLI (`agy`)](https://antigravity.google) sem precisar alternar para o terminal. Ele abre ancorado na parte inferior da tela, identifica a branch Git do projeto selecionado, permite capturar qualquer região da tela em um overlay próprio multi-monitor e mantém a conversa contínua acima da barra.
