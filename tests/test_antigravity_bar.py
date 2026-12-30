@@ -117,6 +117,12 @@ class TestAntigravityBarCore(unittest.TestCase):
         self.assertEqual(mod.safe_int(None, 10), 10)
         self.assertEqual(mod.safe_int('abc', 18), 18)
 
+    def test_resolve_theme_validates_presets(self):
+        self.assertEqual(mod.resolve_theme('emerald', 'amber'), 'emerald')
+        self.assertEqual(mod.resolve_theme('', 'rose'), 'rose')
+        self.assertEqual(mod.resolve_theme('invalid', 'mono'), 'mono')
+        self.assertEqual(mod.resolve_theme('bad', 'unknown'), 'neon-blue')
+
 
 if __name__ == '__main__':
     unittest.main()

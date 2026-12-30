@@ -1,5 +1,6 @@
 {
   "cli_path": "~/.gemini/bin/agy",
+  "theme": "neon-blue",
   "bottom_margin": 18,
   "timeout_seconds": 300,
   "projects": [

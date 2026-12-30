@@ -72,10 +72,19 @@ state_file = config_dir / 'state.json'
 
 
 VALID_EFFORTS = {'', 'low', 'medium', 'high', 'xhigh', 'max'}
+VALID_THEMES = ('neon-blue', 'emerald', 'amber', 'rose', 'mono')
+
+
+def resolve_theme(state_theme, cfg_theme):
+    for candidate in (state_theme, cfg_theme):
+        val = str(candidate or '').strip().lower()
+        if val in VALID_THEMES:
+            return val
+    return 'neon-blue'
 
 
 def load_state():
-    data = {'project': '', 'model': '', 'effort': ''}
+    data = {'project': '', 'model': '', 'effort': '', 'theme': ''}
     if state_file.exists():
         try:
             raw = json.loads(state_file.read_text())
@@ -90,14 +99,24 @@ def load_state():
             pass
     if data['effort'] not in VALID_EFFORTS:
         data['effort'] = ''
+    if data['theme'] not in VALID_THEMES:
+        data['theme'] = ''
     return data
 
 
-def save_state(project_id, model_val, effort_val):
+def save_state(project_id, model_val, effort_val, theme_val=''):
     try:
         config_dir.mkdir(parents=True, exist_ok=True)
         state_file.write_text(
-            json.dumps({'project': project_id, 'model': model_val, 'effort': effort_val}, indent=2) + '\n'
+            json.dumps(
+                {
+                    'project': project_id,
+                    'model': model_val,
+                    'effort': effort_val,
+                    'theme': theme_val if theme_val in VALID_THEMES else '',
+                },
+                indent=2,
+            ) + '\n'
         )
         os.chmod(state_file, 0o600)
     except OSError:
@@ -109,6 +128,7 @@ def load_config():
         'cli_path': '',
         'bottom_margin': 18,
         'timeout_seconds': 300,
+        'theme': 'neon-blue',
         'projects': [],
     }
     if config_file.exists():
@@ -143,6 +163,7 @@ SAVED_STATE = load_state()
 selected_proj = PROJECT_MAP.get(SAVED_STATE['project']) or PROJECTS[0]
 selected_model = SAVED_STATE['model']
 selected_effort = SAVED_STATE['effort']
+selected_theme = resolve_theme(SAVED_STATE.get('theme'), CFG.get('theme'))
 models_catalog = []  # [{'id': ..., 'label': ..., 'variants': {'low': id, ...}}]
 conversations_catalog = []  # [{'id': ..., 'label': ..., 'active': bool}]
 
@@ -260,6 +281,72 @@ HTML = r'''<!DOCTYPE html>
     box-shadow: none;
   }
 
+  :root, body[data-theme="neon-blue"] {
+    --neon-a: rgba(79, 110, 247, 0.44);
+    --neon-b: rgba(165, 216, 255, 0.72);
+    --neon-c: rgba(124, 58, 237, 0.56);
+    --rim-a: rgba(129, 140, 248, 0.80);
+    --rim-b: rgba(255, 255, 255, 0.98);
+    --rim-c: rgba(167, 139, 250, 0.88);
+    --btn-g1: #8ec5ff;
+    --btn-g2: #6c72ff;
+    --btn-g3: #7c3aed;
+    --btn-glow: rgba(124, 58, 237, 0.65);
+    --btn-glow-hi: rgba(124, 58, 237, 0.82);
+  }
+  body[data-theme="emerald"] {
+    --neon-a: rgba(16, 185, 129, 0.44);
+    --neon-b: rgba(167, 243, 208, 0.72);
+    --neon-c: rgba(6, 182, 212, 0.54);
+    --rim-a: rgba(52, 211, 153, 0.82);
+    --rim-b: rgba(236, 253, 245, 0.98);
+    --rim-c: rgba(34, 211, 238, 0.85);
+    --btn-g1: #6ee7b7;
+    --btn-g2: #10b981;
+    --btn-g3: #0891b2;
+    --btn-glow: rgba(16, 185, 129, 0.62);
+    --btn-glow-hi: rgba(6, 182, 212, 0.78);
+  }
+  body[data-theme="amber"] {
+    --neon-a: rgba(245, 158, 11, 0.44);
+    --neon-b: rgba(254, 243, 199, 0.74);
+    --neon-c: rgba(244, 63, 94, 0.50);
+    --rim-a: rgba(251, 191, 36, 0.84);
+    --rim-b: rgba(255, 251, 235, 0.98);
+    --rim-c: rgba(249, 115, 22, 0.86);
+    --btn-g1: #fde68a;
+    --btn-g2: #f59e0b;
+    --btn-g3: #ea580c;
+    --btn-glow: rgba(245, 158, 11, 0.60);
+    --btn-glow-hi: rgba(234, 88, 12, 0.78);
+  }
+  body[data-theme="rose"] {
+    --neon-a: rgba(244, 63, 94, 0.44);
+    --neon-b: rgba(254, 205, 211, 0.74);
+    --neon-c: rgba(168, 85, 247, 0.56);
+    --rim-a: rgba(251, 113, 133, 0.84);
+    --rim-b: rgba(255, 241, 242, 0.98);
+    --rim-c: rgba(192, 132, 252, 0.88);
+    --btn-g1: #fda4af;
+    --btn-g2: #ec4899;
+    --btn-g3: #9333ea;
+    --btn-glow: rgba(236, 72, 153, 0.62);
+    --btn-glow-hi: rgba(147, 51, 234, 0.80);
+  }
+  body[data-theme="mono"] {
+    --neon-a: rgba(148, 163, 184, 0.34);
+    --neon-b: rgba(248, 250, 252, 0.68);
+    --neon-c: rgba(100, 116, 139, 0.42);
+    --rim-a: rgba(203, 213, 225, 0.76);
+    --rim-b: rgba(255, 255, 255, 0.98);
+    --rim-c: rgba(148, 163, 184, 0.72);
+    --btn-g1: #f8fafc;
+    --btn-g2: #94a3b8;
+    --btn-g3: #475569;
+    --btn-glow: rgba(148, 163, 184, 0.48);
+    --btn-glow-hi: rgba(226, 232, 240, 0.68);
+  }
+
   /* Pausa animações quando fora de foco para economizar CPU/bateria */
   body.paused .shell-wrap::before,
   body.paused .shell-wrap::after,
@@ -282,17 +369,17 @@ HTML = r'''<!DOCTYPE html>
     border-radius: 34px;
     background: conic-gradient(
       from var(--glow-angle),
-      rgba(99, 102, 241, 0.04) 0deg,
-      rgba(79, 110, 247, 0.40) 26deg,
-      rgba(165, 216, 255, 0.68) 40deg,
-      rgba(124, 58, 237, 0.54) 58deg,
+      rgba(99, 102, 241, 0.03) 0deg,
+      var(--neon-a) 26deg,
+      var(--neon-b) 40deg,
+      var(--neon-c) 58deg,
       rgba(99, 102, 241, 0.03) 96deg,
       rgba(79, 70, 229, 0.03) 185deg,
-      rgba(124, 58, 237, 0.44) 216deg,
-      rgba(147, 197, 253, 0.64) 232deg,
-      rgba(79, 110, 247, 0.34) 252deg,
+      var(--neon-c) 216deg,
+      var(--neon-b) 232deg,
+      var(--neon-a) 252deg,
       rgba(99, 102, 241, 0.03) 292deg,
-      rgba(99, 102, 241, 0.04) 360deg
+      rgba(99, 102, 241, 0.03) 360deg
     );
     filter: blur(18px);
     opacity: 0.72;
@@ -311,14 +398,14 @@ HTML = r'''<!DOCTYPE html>
     background: conic-gradient(
       from var(--glow-angle),
       rgba(148, 163, 184, 0.22) 0deg,
-      rgba(129, 140, 248, 0.78) 24deg,
-      rgba(255, 255, 255, 0.98) 38deg,
-      rgba(167, 139, 250, 0.88) 54deg,
+      var(--rim-a) 24deg,
+      var(--rim-b) 38deg,
+      var(--rim-c) 54deg,
       rgba(148, 163, 184, 0.20) 95deg,
       rgba(148, 163, 184, 0.18) 185deg,
-      rgba(139, 92, 246, 0.82) 214deg,
-      rgba(235, 245, 255, 0.96) 230deg,
-      rgba(96, 165, 250, 0.74) 248deg,
+      var(--rim-c) 214deg,
+      var(--rim-b) 230deg,
+      var(--rim-a) 248deg,
       rgba(148, 163, 184, 0.20) 292deg,
       rgba(148, 163, 184, 0.22) 360deg
     );
@@ -339,17 +426,17 @@ HTML = r'''<!DOCTYPE html>
     0%, 100% {
       box-shadow:
         inset 0 2px 3px rgba(255, 255, 255, 0.88),
-        inset 0 -4px 10px rgba(49, 16, 128, 0.65),
-        0 0 24px rgba(124, 58, 237, 0.62),
-        0 0 10px rgba(147, 197, 253, 0.45),
+        inset 0 -4px 10px rgba(15, 16, 40, 0.55),
+        0 0 24px var(--btn-glow),
+        0 0 10px var(--neon-b),
         0 8px 18px rgba(0, 0, 0, 0.65);
     }
     50% {
       box-shadow:
         inset 0 2px 4px rgba(255, 255, 255, 0.95),
-        inset 0 -4px 10px rgba(49, 16, 128, 0.55),
-        0 0 32px rgba(124, 58, 237, 0.80),
-        0 0 14px rgba(191, 219, 254, 0.62),
+        inset 0 -4px 10px rgba(15, 16, 40, 0.45),
+        0 0 30px var(--btn-glow-hi),
+        0 0 14px var(--neon-b),
         0 8px 20px rgba(0, 0, 0, 0.65);
     }
   }
@@ -720,9 +807,8 @@ HTML = r'''<!DOCTYPE html>
     border-radius: 16px;
     border: 1px solid rgba(235, 248, 255, 0.72);
     background:
-      radial-gradient(38px 26px at 22% 16%, rgba(255, 255, 255, 0.92), transparent 64%),
-      radial-gradient(40px 28px at 82% 88%, rgba(168, 85, 247, 0.85), transparent 72%),
-      linear-gradient(140deg, #8ec5ff 0%, #6c72ff 44%, #7c3aed 100%);
+      radial-gradient(38px 26px at 22% 16%, rgba(255, 255, 255, 0.88), transparent 64%),
+      linear-gradient(140deg, var(--btn-g1) 0%, var(--btn-g2) 46%, var(--btn-g3) 100%);
     color: #ffffff;
     display: flex;
     align-items: center;
@@ -1021,6 +1107,7 @@ HTML = r'''<!DOCTYPE html>
           </div>
           <span class="spacer"></span>
           <span class="note" id="note">Ctrl+V imagem · Esc fecha</span>
+          <button type="button" class="close-btn" id="themeBtn" title="Alternar tema de cores Neon Glow">✦</button>
           <button class="close-btn" id="closeBtn" title="Fechar (Esc)">✕</button>
         </div>
       </div>
@@ -1054,8 +1141,17 @@ HTML = r'''<!DOCTYPE html>
   const shellEl = document.getElementById('shell');
   const branchEl = document.getElementById('branch');
   const noteEl = document.getElementById('note');
+  const themeBtn = document.getElementById('themeBtn');
   const closeBtn = document.getElementById('closeBtn');
   const brandLogo = document.getElementById('brandLogo');
+
+  const THEME_OPTIONS = [
+    { id: 'neon-blue', label: 'Neon Blue (padrão)' },
+    { id: 'emerald', label: 'Emerald Cyan' },
+    { id: 'amber', label: 'Amber Solar' },
+    { id: 'rose', label: 'Rose Violet' },
+    { id: 'mono', label: 'Mono Silver' },
+  ];
 
   const EFFORT_OPTIONS = [
     { id: '', label: 'Effort: Auto' },
@@ -1074,6 +1170,7 @@ HTML = r'''<!DOCTYPE html>
     models: [{ id: '', label: 'Modelo: Auto' }],
     selectedModel: '',
     selectedEffort: '',
+    selectedTheme: 'neon-blue',
     openPicker: null,
   };
 
@@ -1256,6 +1353,8 @@ HTML = r'''<!DOCTYPE html>
     uiState.projects = cfg.projects || [];
     uiState.selectedProject = cfg.selected || (uiState.projects[0] ? uiState.projects[0].id : '');
     uiState.selectedEffort = cfg.effort || '';
+    uiState.selectedTheme = cfg.theme || 'neon-blue';
+    document.body.setAttribute('data-theme', uiState.selectedTheme);
     syncLabels();
     branchEl.textContent = 'git · ' + cfg.branch;
     branchEl.title = cfg.tooltip || cfg.branch;
@@ -1572,8 +1671,16 @@ HTML = r'''<!DOCTYPE html>
     });
   });
 
+  themeBtn.addEventListener('click', () => {
+    openPicker('theme', 'Tema Neon Glow', THEME_OPTIONS, uiState.selectedTheme, (item) => {
+      uiState.selectedTheme = item.id;
+      document.body.setAttribute('data-theme', item.id);
+      sendMsg({ action: 'theme', value: item.id });
+    });
+  });
+
   document.addEventListener('mousedown', (e) => {
-    if (uiState.openPicker && !e.target.closest('#pickerDrawer, .pill-btn')) {
+    if (uiState.openPicker && !e.target.closest('#pickerDrawer, .pill-btn, #themeBtn')) {
       closePicker();
     }
   });
@@ -3261,7 +3368,7 @@ def handle_submit(text):
     if live_branch != ref:
         ref = live_branch
         call_js('setBranch', ref, f'{root} ({ref})')
-    save_state(str(root), selected_model, selected_effort)
+    save_state(str(root), selected_model, selected_effort, selected_theme)
 
     # Mantém o arquivo em disco apenas até o fim deste turno (done() apaga)
     image_for_turn = attached_image
@@ -3317,7 +3424,7 @@ def close_widget(*_args):
 
 
 def on_js_message(_ucm, js_result):
-    global root, ref, user_dragged, cid, selected_model, selected_effort, picker_open
+    global root, ref, user_dragged, cid, selected_model, selected_effort, selected_theme, picker_open
     try:
         raw = js_result.get_js_value().to_string()
         msg = json.loads(raw)
@@ -3333,6 +3440,7 @@ def on_js_message(_ucm, js_result):
                 'projects': [{'id': p['id'], 'label': p['label']} for p in PROJECTS],
                 'selected': str(root),
                 'effort': selected_effort,
+                'theme': selected_theme,
                 'branch': ref,
                 'tooltip': f'{root} ({ref})',
             },
@@ -3359,7 +3467,7 @@ def on_js_message(_ucm, js_result):
             root = PROJECT_MAP[pid]['path']
             ref = current_branch(root)
             call_js('setBranch', ref, f'{root} ({ref})')
-            save_state(str(root), selected_model, selected_effort)
+            save_state(str(root), selected_model, selected_effort, selected_theme)
     elif action == 'conversation' and not busy:
         new_cid = str(msg.get('id') or '').strip()
         changed = new_cid != (cid or '')
@@ -3389,12 +3497,18 @@ def on_js_message(_ucm, js_result):
         cancel_active_request()
     elif action == 'model' and not busy:
         selected_model = str(msg.get('id') or '').strip()
-        save_state(str(root), selected_model, selected_effort)
+        save_state(str(root), selected_model, selected_effort, selected_theme)
     elif action == 'effort' and not busy:
         val = str(msg.get('value') or '').strip()
         if val in VALID_EFFORTS:
             selected_effort = val
-            save_state(str(root), selected_model, selected_effort)
+            save_state(str(root), selected_model, selected_effort, selected_theme)
+    elif action == 'theme':
+        val = str(msg.get('value') or '').strip().lower()
+        if val in VALID_THEMES:
+            selected_theme = val
+            save_state(str(root), selected_model, selected_effort, selected_theme)
+            call_js('setNote', f'Tema aplicado: {val}')
     elif action == 'submit':
         handle_submit(msg.get('text', ''))
     elif action == 'capture':
